@@ -40,22 +40,23 @@ export function lzw(px: Uint8Array, bits: number): Uint8Array {
 }
 
 export class Gif {
-  private parts: Uint8Array[] = []; private near = new Int16Array(32768).fill(-1); private pal: Rgb[]; private w: number; private h: number; private clear: boolean; bytes = 0;
+  private parts: Uint8Array[] = []; private near = new Int16Array(1 << 18).fill(-1); private exact = new Map<number, number>(); private pal: Rgb[]; private w: number; private h: number; private clear: boolean; bytes = 0;
   constructor(w: number, h: number, pal: Rgb[], clear: boolean, loop: boolean) {
-    this.w = w; this.h = h; this.pal = pal.slice(0, clear ? 255 : 256); this.clear = clear;
+    this.w = w; this.h = h; this.pal = pal.slice(0, clear ? 255 : 256); this.clear = clear; this.pal.forEach((c, i) => this.exact.set((c[0] << 16) | (c[1] << 8) | c[2], i));
     const table = new Uint8Array(768); this.pal.forEach((c, i) => table.set(c, i * 3));
     this.add([71, 73, 70, 56, 57, 97, w & 255, w >> 8, h & 255, h >> 8, 0xf7, 0, 0]); this.add(table);
     if (loop) this.add([0x21, 0xff, 11, ...[...'NETSCAPE2.0'].map((c) => c.charCodeAt(0)), 3, 1, 0, 0, 0]);
   }
   private add(b: ArrayLike<number>) { const u = Uint8Array.from(b); this.parts.push(u); this.bytes += u.length; }
   private closest(r: number, g: number, b: number) {
-    const k = bin(r, g, b); if (this.near[k] >= 0) return this.near[k];
+    const k = ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2); if (this.near[k] >= 0) return this.near[k];
     let best = 0, d = 1e9; this.pal.forEach((c, i) => { const e = 2 * (c[0] - r) ** 2 + 4 * (c[1] - g) ** 2 + 3 * (c[2] - b) ** 2; if (e < d) { d = e; best = i; } }); return (this.near[k] = best);
   }
   frame({ data }: Pixels, delay: number) {
     const { w, h } = this, px = new Uint8Array(w * h);
     for (let y = 0, k = 0; y < h; y++) for (let x = 0; x < w; x++, k++) {
       const o = k * 4; if (this.clear && data[o + 3] < 128) { px[k] = 255; continue; }
+      const same = this.exact.get((data[o] << 16) | (data[o + 1] << 8) | data[o + 2]); if (same !== undefined) { px[k] = same; continue; } // a white background stays white
       const n = (((x * 5 + y * 3) & 7) - 3.5) * 1.1; // light ordered dither hides banding without flickering between frames
       px[k] = this.closest(min(255, max(0, data[o] + n)), min(255, max(0, data[o + 1] + n)), min(255, max(0, data[o + 2] + n)));
     }
@@ -68,6 +69,18 @@ export class Gif {
 }
 /** GIF time runs in 1/100 s; spread the rounding so the total length stays right. */
 export const gifDelays = (n: number, fps: number) => Array.from({ length: n }, (_, i) => round(((i + 1) * 100) / fps) - round((i * 100) / fps));
+
+// ---------- ZIP ----------
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? (n >>> 1) ^ 0xedb88320 : n >>> 1; return n; });
+/** Several files in one, stored as they are: pictures and videos are already packed tight. */
+export function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
+  const parts: Uint8Array[] = [], index: Uint8Array[] = []; let at = 0; const le = (...f: [value: number, bytes: number][]) => Uint8Array.from(f.flatMap(([v, n]) => Array.from({ length: n }, (_, i) => (v >>> (8 * i)) & 255))), add = (l: Uint8Array[], ...b: Uint8Array[]) => { for (const x of b) l.push(x); };
+  for (const { name, data } of files) {
+    let c = ~0; for (const b of data) c = CRC[(c ^ b) & 255] ^ (c >>> 8); const n = new TextEncoder().encode(name), meta: [number, number][] = [[20, 2], [0x800, 2], [0, 2], [0, 2], [33, 2], [~c >>> 0, 4], [data.length, 4], [data.length, 4], [n.length, 2], [0, 2]]; // names are UTF-8; 33 is 1 January 1980
+    add(index, le([0x02014b50, 4], [20, 2], ...meta, [0, 2], [0, 2], [0, 2], [0, 4], [at, 4]), n); add(parts, le([0x04034b50, 4], ...meta), n, data); at += 30 + n.length + data.length;
+  }
+  const size = index.reduce((s, b) => s + b.length, 0), all = [...parts, ...index, le([0x06054b50, 4], [0, 4], [files.length, 2], [files.length, 2], [size, 4], [at, 4], [0, 2])], out = new Uint8Array(at + size + 22); let o = 0; for (const b of all) { out.set(b, o); o += b.length; } return out;
+}
 
 // ---------- MP4 ----------
 const u8 = (...b: number[]) => b, u16 = (n: number) => [(n >> 8) & 255, n & 255], u32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];

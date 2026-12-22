@@ -4,7 +4,7 @@ import { earsOf, specOf } from '../art/features.ts';
 import { propById } from '../art/props.ts';
 import { isReal } from '../art/real.ts';
 import { activeCat, addFx, align, alter, arrange, canReorder, catIn, distribute, duplicate, edit, endEdit, flag, flip, get, group, guard, holderOf, isLow, itemOf, lowLayer, move, partOf, remove, reorder, set, setLow, setReach, shown, target, toggle, turn, ungroup, useArt, useEditor, useSeen } from '../editor.ts';
-import { addAsset, facesOf, lib, viewsOf } from '../library.ts';
+import { addAsset, addFile, facesOf, lib, removeAsset, viewsOf } from '../library.ts';
 import { type Sel, paintKey, propPaintKey } from '../render.ts';
 import { type Caption, type Cat, type Item, type LowRes, type Part, type Project, type Figure, type Prop, type Side, BODY, CRUNCHES, EYES, FACE_NAMES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, facing, isLimb, xf } from '../scene.ts';
 import { Choice, Color, Icon, IconButton, type IconName, Section, Slider, Splitter, Toggle, degrees, pickFiles, pixels } from './bits.tsx';
@@ -51,9 +51,12 @@ function Place({ sel, scale = [0.1, 3], spin = true }: { sel: Sel; scale?: [numb
   const p = useEditor((s) => s.project); useEditor((s) => (s.playing ? 0 : s.time)); const o = shown(p, sel); if (!o) return null; const size = Math.sqrt(o.sx * o.sy);
   return <>
     <Slider label="Size" value={size} min={scale[0]} max={Math.max(scale[1], size)} neutral={1} onChange={(v) => nudge(sel, { sx: (o.sx / size) * v, sy: (o.sy / size) * v }, 'size')} onDone={endEdit} />
+    {!sel.part && <Fade sel={sel} />}
     {spin && <Slider label="Rotation" value={((o.rot + 540) % 360) - 180} min={-180} max={180} step={1} neutral={0} show={degrees} onChange={(v) => nudge(sel, { rot: v }, 'rot')} onDone={endEdit} />}
   </>;
 }
+
+function Fade({ sel }: { sel: Sel }) { const v = useEditor((s) => itemOf(s.project, sel)?.opacity) ?? 1; return <Slider label="Opacity" value={v} min={0.05} max={1} neutral={1} onChange={(v) => edit((p) => { const i = itemOf(p, sel)!; i.opacity = v; }, 'op' + sel.item)} onDone={endEdit} />; }
 
 function CatPanel({ cat, sel, onImport, onSaveHint }: { cat: Cat; sel: Sel; onImport: (o: { pack?: string; head?: boolean }) => void; onSaveHint: ReactNode }) {
   const up = (what: string, f: (c: Cat) => void) => edit((p) => f(catIn(p, cat.id)), what + cat.id), b = cat.body, views = viewsOf(cat.char), faces = facesOf(cat.char, facing(cat, 'head')), drawn = faces.has('blink');
@@ -127,12 +130,15 @@ function PropPanel({ prop, sel, project }: { prop: Prop; sel: Sel; project: Proj
 }
 
 function TextPanel({ text, sel }: { text: Caption; sel: Sel }) {
+  const fonts = [...lib.assets.values()].filter((a) => a.kind === 'font');
   const up = (f: (q: Caption) => void, what = '') => edit((p) => f(p.items.find((i) => i.id === text.id) as Caption), what && what + text.id);
   return (
     <Section title="Caption">
       <label className="field"><span className="sr">Words</span><textarea rows={3} value={text.text} onChange={(e) => alter(text.id, { text: e.target.value }, 'text')} /></label>
       <div className="presets">{Object.entries(TEXT_STYLES).map(([name, st]) => <button key={name} type="button" onClick={() => up((q) => Object.assign(q, st))}>{name}</button>)}</div>
-      <label className="field"><span>Font</span><select value={text.font} onChange={(e) => up((q) => { q.font = e.target.value; })}>{FONTS.map((f) => <option key={f}>{f}</option>)}</select></label>
+      <label className="field"><span>Font</span><select value={text.font} onChange={(e) => up((q) => { q.font = e.target.value; })}>{FONTS.map((f) => <option key={f}>{f}</option>)}{fonts.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}{!FONTS.includes(text.font) && !fonts.some((f) => f.id === text.font) && <option value={text.font}>Missing font</option>}</select></label>
+      <div className="row"><button type="button" onClick={() => guard(pickFiles('.ttf,.otf,.woff,.woff2').then(async ([f]) => { if (!f) return; const a = await addFile(f, f.name.replace(/\.\w+$/, ''), 'font'); up((q) => { q.font = a.id; }); }))}>Add a font file</button>{fonts.some((f) => f.id === text.font) && <button type="button" onClick={() => { const f = fonts.find((x) => x.id === text.font)!; if (confirm(`Delete the font “${f.name}”? Captions that use it will change.`)) { up((q) => { q.font = FONTS[0]; }); guard(removeAsset(f.id)); } }}>Delete this font</button>}</div>
+      <Fade sel={sel} />
       <Slider label="Text size" value={text.size} min={16} max={320} step={1} show={pixels} onChange={(v) => up((q) => { q.size = v; }, 'fs')} onDone={endEdit} />
       <Slider label="Rotation" value={text.rot} min={-180} max={180} step={1} neutral={0} show={degrees} onChange={(v) => nudge(sel, { rot: v }, 'rot')} onDone={endEdit} />
       <Choice label="Align" value={text.align} options={[['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]} onChange={(v) => up((q) => { q.align = v; })} />

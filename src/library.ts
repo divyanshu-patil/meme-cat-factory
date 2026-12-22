@@ -41,6 +41,7 @@ export async function openLibrary() {
   for (const p of packs) { lib.packs.set(p.id, p); if (p.base) BASES.set(p.id, p.base); } for (const t of templates) upgrade(t.project); for (const t of presets) upgrade({ v: t.v, items: [t.cat] } as unknown as Project);
   const used = JSON.stringify([projects, presets, templates]); // retouch leftovers that nothing points at any more
   for (const a of assets) if (a.kind === 'paint' && !used.includes(a.id)) void del('asset:' + a.id); else lib.assets.set(a.id, a);
+  await Promise.allSettled(assets.filter((a) => a.kind === 'font').map(loadFont));
   void navigator.storage?.persist?.();
 }
 
@@ -49,7 +50,9 @@ export async function addAsset(blob: Blob, name: string, kind: Asset['kind'], id
   const a: Asset = { id, name, kind, blob }; images.set(id, await decode(blob)); lib.assets.set(id, a); await put('asset:' + id, a); artChanged(); return a;
 }
 /** Keeps a file that isn't a picture. */
-export async function addFile(blob: Blob, name: string, kind: 'sound' | 'font', id = kind + '-' + uid()) { const a: Asset = { id, name, kind, blob }; lib.assets.set(id, a); await put('asset:' + id, a); artChanged(); return a; }
+export async function addFile(blob: Blob, name: string, kind: 'sound' | 'font', id = kind + '-' + uid()) { const a: Asset = { id, name, kind, blob }; if (kind === 'font') await loadFont(a); lib.assets.set(id, a); await put('asset:' + id, a); artChanged(); return a; }
+/** Makes a creator's font usable on the canvas, under its id. */
+const loadFont = async (a: Asset) => { const f = new FontFace(a.id, await a.blob.arrayBuffer()); await f.load().catch(() => { throw new Error('That file isn’t a font this browser can read. Try a TTF, OTF or WOFF.'); }); document.fonts.add(f); };
 export const removeAsset = async (id: string) => { lib.assets.delete(id); images.delete(id); await del('asset:' + id); artChanged(); };
 export const savePack = async (p: Pack) => { lib.packs.set(p.id, p); if (p.base) BASES.set(p.id, p.base); await put('pack:' + p.id, p); artChanged(); };
 export const removePack = async (id: string) => { lib.packs.delete(id); await del('pack:' + id); artChanged(); };
@@ -137,7 +140,7 @@ export async function unbundle(file: Blob): Promise<Project> {
   if (!p.items.concat(p.frames?.flatMap((f) => f.items) ?? []).every((i: Item) => ['cat', 'prop', 'text', 'shape', 'lowres'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy, ...(i.type === 'lowres' ? [i.detail, i.jpeg, i.fry, i.colors, i.noise, i.blur ?? 1] : [])].every(num) && (!i.changes || (Array.isArray(i.changes) && i.changes.every((c) => num(c?.t)))) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
   for (const a of b.assets ?? []) if (!lib.assets.has(a.id)) {
     if (/^data:image\/(png|jpeg|webp|gif);base64,/.test(a.data)) await addAsset(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
-    else if ((a.kind === 'sound' || a.kind === 'font') && /^data:((audio|video|font|application)\/[\w.+-]+)?;base64,/.test(a.data)) await addFile(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
+    else if ((a.kind === 'sound' || a.kind === 'font') && /^data:((audio|video|font|application)\/[\w.+-]+)?(;[\w=.,"-]+)*;base64,/.test(a.data)) await addFile(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
   }
   for (const k of b.packs ?? []) if (!lib.packs.has(k.id) && Array.isArray(k.parts)) await savePack(k);
   return upgrade(p);

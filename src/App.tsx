@@ -14,11 +14,12 @@ import { type RetouchTool, Retouch } from './ui/Retouch.tsx';
 import { Shelf } from './ui/Shelf.tsx';
 import { SoundDialog } from './ui/SoundDialog.tsx';
 import { Stage, camera, setGuides } from './ui/Stage.tsx';
+import { Versions } from './ui/Versions.tsx';
 import { Thumb } from './ui/Thumb.tsx';
 import { type Sel, ctxOf, drawFinal, FULL } from './render.ts';
 import { follow, watchSound } from './sound.ts';
 
-type Open = { kind: 'export' } | { kind: 'keys' } | { kind: 'projects' } | { kind: 'preview' } | { kind: 'sound' } | { kind: 'pack'; pack?: string; head?: boolean } | { kind: 'retouch'; tool: RetouchTool; /** what it was opened on; moving a cut-out to its own layer changes the selection */ sel: Sel | null };
+type Open = { kind: 'export' } | { kind: 'keys' } | { kind: 'projects' } | { kind: 'preview' } | { kind: 'sound' } | { kind: 'versions' } | { kind: 'pack'; pack?: string; head?: boolean } | { kind: 'retouch'; tool: RetouchTool; /** what it was opened on; moving a cut-out to its own layer changes the selection */ sel: Sel | null };
 const SIZES: [string, number, number][] = [['Square', 1080, 1080], ['Portrait 4:5', 1080, 1350], ['Story 9:16', 1080, 1920], ['Landscape 16:9', 1920, 1080]];
 
 /** Changes the canvas and keeps everything centred on it. */
@@ -57,7 +58,7 @@ export function App() {
   const paint: Tool[] = [
     ['lasso', 'Cut out', () => retouch('lasso'), 'L'], ['brush', 'Brush', () => retouch('brush'), 'B'], ['fur', 'Fur', () => retouch('fur'), 'F'], ['eraser', 'Erase', () => retouch('eraser'), 'E'], ['clone', 'Clone', () => retouch('clone'), 'S'], ['smudge', 'Smudge', () => retouch('smudge'), 'D'], ['liquify', 'Liquify', () => retouch('liquify'), 'Y'], ['warp', 'Warp', () => retouch('warp'), 'Q'], ['tone', 'Colour', () => retouch('adjust'), 'C'],
   ];
-  const rows = (l: Tool[]) => l.map(([, name, run, key]): Row => [key, name, run]), toExport = () => { set({ playing: false }); setDialog({ kind: 'export' }); }, toSound = () => setDialog({ kind: 'sound' });
+  const rows = (l: Tool[]) => l.map(([, name, run, key]): Row => [key, name, run]), toExport = () => { set({ playing: false }); setDialog({ kind: 'export' }); }, toSound = () => setDialog({ kind: 'sound' }), toVersions = () => { set({ playing: false }); setDialog({ kind: 'versions' }); };
   const library = () => pane({ open: !panes.open }), search = () => { pane({ open: true }); setTimeout(() => document.querySelector<HTMLInputElement>('.search input')?.focus()); };
   const table = useRef<Group[]>([]); table.current = [
     ['Add', rows(create)], ['Retouch', rows(paint)],
@@ -70,7 +71,7 @@ export function App() {
       ['ArrowLeft', 'Nudge', () => nudge(-1, 0), '← ↑ ↓ →'], ['ArrowRight', '', () => nudge(1, 0)], ['ArrowUp', '', () => nudge(0, -1)], ['ArrowDown', '', () => nudge(0, 1)], ['Shift+ArrowLeft', 'Nudge further', () => nudge(-10, 0), show('Shift+') + ' ← ↑ ↓ →'], ['Shift+ArrowRight', '', () => nudge(10, 0)], ['Shift+ArrowUp', '', () => nudge(0, -10)], ['Shift+ArrowDown', '', () => nudge(0, 10)],
       ['H', 'Hide or show', () => { const { sel: s } = get(); if (s) flag(s, 'hidden'); }], ['Shift+H', 'Flip', () => onLayer(flip, true)], ['Shift+L', 'Lock or unlock', () => { const { sel: s } = get(); if (s) flag(s, 'locked'); }]]],
     ['View', [['+ =', 'Zoom in', () => camera.zoom(1.25)], ['-', 'Zoom out', () => camera.zoom(1 / 1.25)], ['0', 'Fit to window', () => camera.fit()], ['1', 'Actual size', () => camera.actual()], ['', 'Move around', undefined, 'Hold Space and drag'], ['G', 'Guides', toggleGuides], ['\\', 'Open or close the library', library], ['/', 'Search the library', search]]],
-    ['Meme', [['Mod+Enter', 'Preview', () => setDialog({ kind: 'preview' })], ['Mod+E', 'Export', toExport], ['Mod+O', 'Your memes', () => setDialog({ kind: 'projects' })], ['Mod+S', 'Save now', () => guard(saveNow().then(() => say('Saved')))], ['', 'Play or pause', undefined, 'Space'], ['M', 'Sound', () => { if (!project.animated && !project.filmed) { say('Sound is for videos. Switch to Animated or Frames first.'); return; } toSound(); }], ['K', 'Add a keyframe', addKey], ['X', 'Change the face or words from here on', changeSel], ['N', 'Duplicate as the next frame', addFrame], ['.', 'Next frame', () => stepFrame(1)], [',', 'Frame before', () => stepFrame(-1)], ['?', 'This list', () => setDialog({ kind: 'keys' })]]],
+    ['Meme', [['Mod+Enter', 'Preview', () => setDialog({ kind: 'preview' })], ['Mod+E', 'Export', toExport], ['V', 'Make versions', toVersions], ['Mod+O', 'Your memes', () => setDialog({ kind: 'projects' })], ['Mod+S', 'Save now', () => guard(saveNow().then(() => say('Saved')))], ['', 'Play or pause', undefined, 'Space'], ['M', 'Sound', () => { if (!project.animated && !project.filmed) { say('Sound is for videos. Switch to Animated or Frames first.'); return; } toSound(); }], ['K', 'Add a keyframe', addKey], ['X', 'Change the face or words from here on', changeSel], ['N', 'Duplicate as the next frame', addFrame], ['.', 'Next frame', () => stepFrame(1)], [',', 'Frame before', () => stepFrame(-1)], ['?', 'This list', () => setDialog({ kind: 'keys' })]]],
   ];
   return (
     <div className={`app${project.animated || project.filmed ? ' animated' : ''}`} style={{ '--shelf': `${panes.open ? panes.shelf : 0}px`, '--inspector': `${panes.inspector}px` } as React.CSSProperties}>
@@ -87,7 +88,7 @@ export function App() {
         <IconButton icon="keyboard" label="Keyboard shortcuts" keys="?" onClick={() => setDialog({ kind: 'keys' })} />
         <button type="button" title={withKey('Preview', 'Mod+Enter')} onClick={() => setDialog({ kind: 'preview' })}>Preview</button><button type="button" className="primary" title={withKey('Export', 'Mod+E')} onClick={toExport}>Export</button>
       </header>
-      <Shelf onImport={importArt} open={panes.open} onClose={() => pane({ open: false })} />
+      <Shelf onImport={importArt} onVersions={toVersions} open={panes.open} onClose={() => pane({ open: false })} />
       {panes.open && <Splitter label="Drag to resize the library" grow="right" size={panes.shelf} min={210} max={560} onSize={(shelf) => pane({ shelf })} />}
       <main className="middle">
         <nav className="rail" aria-label="Tools">{[create, paint].map((l, i) => <Fragment key={i}>{i > 0 && <hr />}{l.map(([icon, name, run, key]) => <button key={name} type="button" onClick={run} title={withKey(name, key)}><Icon name={icon} />{name}</button>)}</Fragment>)}</nav>
@@ -97,7 +98,8 @@ export function App() {
       <Inspector onImport={importArt} retouch={retouch} layers={panes.layers} onLayers={(layers) => pane({ layers })} />
       {project.animated && <MotionBar onSound={toSound} />}
       {project.filmed && <Frames onSound={toSound} />}
-      {dialog?.kind === 'export' && <ExportDialog onClose={close} onSound={toSound} />}
+      {dialog?.kind === 'export' && <ExportDialog onClose={close} onSound={toSound} onVersions={toVersions} />}
+      {dialog?.kind === 'versions' && <Versions onClose={close} />}
       {dialog?.kind === 'sound' && <SoundDialog onClose={close} />}
       {dialog?.kind === 'projects' && <Projects onClose={close} />}
       {dialog?.kind === 'keys' && <Shortcuts groups={table.current} onClose={close} />}

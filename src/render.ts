@@ -122,7 +122,7 @@ function bent(bend: number, dir: number, s: Sprite, y: number): Mat {
 
 export interface Node { item: Item; part?: Part; slot?: Slot; m: Mat; box: Box; sprite?: Sprite; draw: (ctx: Ctx) => void }
 const NOBOX: Box = [-60, -60, 60, 60];
-const fontOf = (t: Caption) => `${t.font === 'Impact' ? 400 : 700} ${t.size}px ${t.font === 'Impact' ? 'Impact, "Anton", "Arial Narrow Bold"' : `"${t.font}"`}, "Arial Black", sans-serif`;
+const fontOf = (t: Caption) => t.font.startsWith('font-') ? `400 ${t.size}px "${t.font}", "Arial Black", sans-serif` : `${t.font === 'Impact' ? 400 : 700} ${t.size}px ${t.font === 'Impact' ? 'Impact, "Anton", "Arial Narrow Bold"' : `"${t.font}"`}, "Arial Black", sans-serif`;
 const pad = new OffscreenCanvas(1, 1), padCtx = pad.getContext('2d', { willReadFrequently: true }) as unknown as Ctx;
 
 function textNode(t: Caption, m: Mat): Node {
@@ -259,7 +259,7 @@ function shadow(c: Ctx, p: Project, i: Item, mo: Moment) {
   else { const s = i.type === 'prop' ? propSprite(i, mo.res) : undefined; if (!s) return; ground = s.box[3] - 6; rx = (s.box[2] - s.box[0]) * 0.42; }
   const lift = 1 + max(-0.45, min(0, f.root.y) / 420), soft = p.shadow.blur, m = mat({ ...o, rot: 0 });
   c.save(); c.transform(...m); c.translate(f.root.x, ground); const r = rx * p.shadow.size * lift; c.scale(r, r * 0.15);
-  const g = c.createRadialGradient(0, 0, max(0, 0.96 - soft), 0, 0, 1 + soft * 0.22); g.addColorStop(0, `rgba(40,30,55,${p.shadow.opacity * lift})`); g.addColorStop(1, 'rgba(40,30,55,0)'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, 1 + soft * 0.22, 0, 7); c.fill(); c.restore();
+  const g = c.createRadialGradient(0, 0, max(0, 0.96 - soft), 0, 0, 1 + soft * 0.22); g.addColorStop(0, `rgba(40,30,55,${p.shadow.opacity * lift * (i.opacity ?? 1)})`); g.addColorStop(1, 'rgba(40,30,55,0)'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, 1 + soft * 0.22, 0, 7); c.fill(); c.restore();
 }
 /** Paints the finished composition in project units; scale the context first for other sizes. */
 export function drawProject(c: Ctx, p: Project, mo: Moment, backdrop = true) {
@@ -267,12 +267,16 @@ export function drawProject(c: Ctx, p: Project, mo: Moment, backdrop = true) {
   if (p.shadow.on) for (const i of p.items) if (!i.hidden && (i.type === 'cat' || (i.type === 'prop' && i.grounded && !i.attach))) shadow(c, p, i, mo);
   // layers with their own blur or low-res go through it first, then a whole cat's effects apply to the cat as one picture
   const looks = new Map<string, LowRes[]>(); for (const i of p.items) if (i.type === 'lowres' && i.one && !i.hidden) looks.set(i.one, [...(looks.get(i.one) ?? []), i]);
+  const faint = new Map(p.items.filter((i) => i.type !== 'shape' && (i.opacity ?? 1) < 1).map((i) => [i.id, i.opacity!])); // shapes fade themselves
   const through = (x: Ctx, nodes: Node[], idOf: (n: Node) => string | undefined, draw: (x: Ctx, run: Node[]) => void) => {
-    const key = (n: Node) => { const id = idOf(n); return id && looks.has(id) ? id : undefined; };
-    for (let i = 0; i < nodes.length; ) { const id = key(nodes[i]); let j = i + 1; while (j < nodes.length && key(nodes[j]) === id) j++; const run = nodes.slice(i, j); i = j; let paint = (y: Ctx) => draw(y, run); if (id) for (const l of looks.get(id)!) { const inner = paint; paint = (y) => stamp(y, crunched(p, l, mo, inner), l, p.w, p.h); } paint(x); }
+    const key = (n: Node) => { const id = idOf(n); return id && (looks.has(id) || faint.has(id)) ? id : undefined; };
+    for (let i = 0; i < nodes.length; ) { const id = key(nodes[i]); let j = i + 1; while (j < nodes.length && key(nodes[j]) === id) j++; const run = nodes.slice(i, j); i = j; let paint = (y: Ctx) => draw(y, run); if (id) for (const l of looks.get(id) ?? []) { const inner = paint; paint = (y) => stamp(y, crunched(p, l, mo, inner), l, p.w, p.h); } if (id && faint.has(id)) veil(x, faint.get(id)!, paint); else paint(x); }
   };
   through(c, nodesOf(p, mo), (n) => (n.item.type === 'prop' && n.item.attach ? n.item.attach.cat : n.item.id), (x, run) => through(x, run, (n) => n.part?.id ?? (n.item.type === 'prop' && n.item.attach ? n.item.id : undefined), (y, r) => r.forEach((n) => n.draw(y))));
 }
+
+/** Fades something as one picture, so its own pieces don't show through each other. */
+function veil(c: Ctx, alpha: number, draw: (c: Ctx) => void) { const o = new OffscreenCanvas(c.canvas.width, c.canvas.height), x = ctxOf(o); x.setTransform(c.getTransform()); x.imageSmoothingQuality = 'high'; draw(x); c.save(); c.resetTransform(); c.globalAlpha *= alpha; c.drawImage(o, 0, 0); c.restore(); }
 
 // ---------- low-res and blur layers ----------
 /** Draws small, then blurs or damages the pixels. `stamp` blows the result back up. */

@@ -13,7 +13,7 @@ export interface Key { t: number; x: number; y: number; rot: number; sx: number;
 export interface Paint { asset: string; px: number; py: number; res: number }
 export interface Part extends Xf { id: string; slot: Slot; /** the cat this part's artwork comes from, when it isn't this cat's own */ from?: string; bend: number; hidden?: boolean; locked?: boolean; keys?: Key[]; paint?: Record<string, Paint> }
 export interface Motion { id: MotionId; speed: number; amount: number }
-interface Base extends Xf { id: string; /** items with the same one are picked up together */ group?: string; hidden?: boolean; locked?: boolean; keys?: Key[]; motions?: Motion[]; /** in order of time */ changes?: Change[] }
+interface Base extends Xf { id: string; /** 0 to 1, for the whole thing as one picture */ opacity?: number; /** items with the same one are picked up together */ group?: string; hidden?: boolean; locked?: boolean; keys?: Key[]; motions?: Motion[]; /** in order of time */ changes?: Change[] }
 /** What an object turns into at a moment, and stays until something else changes it. Before the first one it is simply itself. */
 export interface Change { t: number; face?: Face; /** with a face: its own eyes and mouth */ eyes?: Eyes; /** where the head turns; null is the way the body faces */ look?: View | null; text?: string; hidden?: boolean; /** springs into view */ pop?: boolean }
 export interface Body { head: number; bellyW: number; bellyH: number; paws: number; tail: number }
@@ -333,6 +333,26 @@ export function vary(p: Project, what: Twist, chars: string[], rnd = Math.random
   }
   const c0 = cats[0]; q.name = `${base} (${what === 'cat' && c0 ? (catName(c0.char) ?? 'new cat') : what === 'expression' && c0 ? FACE_NAMES[c0.face].toLowerCase() : what === 'prop' ? 'new prop' : 'new background'})`;
   return q;
+}
+/** What should differ between versions. Whatever is left empty stays as it is. */
+export interface Picks { cats: string[]; faces: { id: string; name: string; face: Face; eyes?: Eyes }[]; /** one version each; a | moves on to the next caption down */ words: string[]; colours: string[]; props: string[] }
+export const VERSIONS_MAX = 60;
+/** Every combination of the picks, in every frame of the meme. `who` is the cat they are about. */
+export function versions(p: Project, picks: Picks, who?: string, fit: (c: Cat) => void = () => {}): { total: number; list: { key: string; name: string; project: Project }[] } {
+  const or = <T,>(l: T[]): (T | null)[] => (l.length ? l : [null]), base = p.name.replace(/ \([^)]*\)$/, ''), list: { key: string; name: string; project: Project }[] = [], total = [picks.cats, picks.faces, picks.words, picks.colours, picks.props].reduce((n, l) => n * max(1, l.length), 1);
+  for (const char of or(picks.cats)) for (const face of or(picks.faces)) for (const words of or(picks.words)) for (const prop of or(picks.props)) for (const colour of or(picks.colours)) {
+    if (list.length >= VERSIONS_MAX) return { total, list };
+    const q = structuredClone(p), name = [char && catName(char), face?.name, prop && propById[prop].name, words?.slice(0, 28)].filter(Boolean).join(', ') || (colour ? 'Background' : 'As it is'); q.id = uid(); q.updated = Date.now(); q.name = `${base} (${name})`; pin(q); const hat = uid(), caption = uid();
+    for (const f of canvases(q)) {
+      const c = f.items.find((i): i is Cat => i.id === who && i.type === 'cat');
+      if (c && char) recast(c, char); if (c && face) { c.face = face.face; c.eyes = face.eyes ? { ...face.eyes } : plainEyes(c.eyes); } if (c) fit(c);
+      if (c && prop) { const spec = propById[prop], n = f.items.findIndex((i) => i.type === 'prop' && i.attach?.cat === c.id && propById[i.asset]?.group === 'wear' && propById[i.asset].on === spec.on), w = makeProp(prop, c, { id: hat }); if (n >= 0) f.items[n] = w; else f.items.push(w); } // takes the place of what it wore there
+      if (words) { let l = f.items.filter((i): i is Caption => i.type === 'text').sort((a, b) => a.y - b.y); if (!l.length) f.items.push(...(l = [makeText('', { id: caption, x: p.w / 2, y: p.h * 0.1, wrap: round(p.w * 0.92), ...TEXT_STYLES['Classic meme'] })])); words.split('|').forEach((t, i) => { if (l[i]) { l[i].text = t.trim(); l[i].changes = l[i].changes?.filter((x) => x.text === undefined); } }); }
+      if (colour) f.bg = { ...f.bg, type: 'color', a: colour };
+    }
+    const shot = q.frames?.find((f) => f.id === q.frame); if (shot) { q.items = shot.items; q.bg = shot.bg; } list.push({ key: JSON.stringify([char, face?.id, words, prop, colour]), name, project: q });
+  }
+  return { total, list };
 }
 /** Projects saved before low-res became a layer, the belly could move on its own, or (v 2) the nose was separate from the mouth. */
 export function upgrade(p: Project): Project {

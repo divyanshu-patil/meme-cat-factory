@@ -17,8 +17,8 @@ export const firstOutput = (p: Project): Output => { const moves = p.animated ||
 /** Another format, at a size and rate that suit it. */
 export const switchTo = (o: Output, format: Format): Output => (format === 'gif' ? { ...o, format, width: Math.min(o.width, 480), fps: 12 } : movingFormat(format) ? { ...o, format, fps: o.fps === 12 ? 30 : o.fps, width: Math.min(1920, Math.max(o.width, 480)) } : { ...o, format });
 
-export function ExportDialog({ onClose, onSound }: { onClose: () => void; onSound: () => void }) {
-  const project = useEditor((s) => s.project), art = useArt(), [out, setOut] = useState(() => firstOutput(project)), [size, setSize] = useState(''), [progress, setProgress] = useState<number | null>(null), [loud, setLoud] = useState(true), stop = useRef<AbortController | null>(null), view = useRef<HTMLCanvasElement>(null);
+export function ExportDialog({ onClose, onSound, onVersions }: { onClose: () => void; onSound: () => void; onVersions: () => void }) {
+  const project = useEditor((s) => s.project), art = useArt(), [out, setOut] = useState(() => firstOutput(project)), [size, setSize] = useState(''), [progress, setProgress] = useState<number | null>(null), [loud, setLoud] = useState(true), [made, setMade] = useState<File | null>(null), stop = useRef<AbortController | null>(null), view = useRef<HTMLCanvasElement>(null);
   const { format, width, fps, quality, matte, times } = out, put = (o: Partial<Output>) => setOut((s) => ({ ...s, ...o })), { moving, w, h, rate, once, when, secs: long, clear, solid } = plan(project, out);
   useEffect(() => { void carriesSound(format).then(setLoud); }, [format]);
   useEffect(() => () => stop.current?.abort(new DOMException('Closed', 'AbortError')), []);
@@ -29,10 +29,14 @@ export function ExportDialog({ onClose, onSound }: { onClose: () => void; onSoun
   }, [project, w, h, format, rate, matte, art, progress, times]);
   useEffect(() => { setSize('…'); let on = true; const t = setTimeout(() => guard(guessSize(project, out, moment()).then((s) => { if (on) setSize(s); })), 350); return () => { on = false; clearTimeout(t); }; }, [project, out, art]);
 
-  async function run() {
+  useEffect(() => setMade(null), [project, out]);
+  const type = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', mp4: 'video/mp4', webm: 'video/webm' }[format], sharing = !!navigator.canShare?.({ files: [new File([''], `cat.${format}`, { type })] });
+  /** Hands the file to another app. A long export outlasts the tap that allowed it, so then it waits for one more. */
+  const share = async (f: File) => { try { await navigator.share({ files: [f] }); onClose(); } catch (e) { if ((e as Error).name === 'NotAllowedError') setMade(f); else if ((e as Error).name !== 'AbortError') throw e; } };
+  async function run(give?: boolean) {
     const ac = (stop.current = new AbortController()); setProgress(0);
     try {
-      const blob = await makeFile(project, out, setProgress, ac.signal, moment()), name = `${fileName(get().project)}-${w}px.${format}`; download(blob, name); say(`Exported ${name}, ${bytes(blob.size)}`); onClose();
+      const blob = await makeFile(project, out, setProgress, ac.signal, moment()), name = `${fileName(get().project)}-${w}px.${format}`; if (give) { await share(new File([blob], name, { type })); return; } download(blob, name); say(`Exported ${name}, ${bytes(blob.size)}`); onClose();
     } catch (e) { if ((e as Error).name !== 'AbortError') { console.error(e); say(e instanceof Error ? e.message : 'The export failed', true); } } finally { setProgress(null); }
   }
   const copy = () => guard((async () => { await settle(() => shoot(project, out, new OffscreenCanvas(64, 64), null, moment())); await navigator.clipboard.write([new ClipboardItem({ 'image/png': shoot(project, out, new OffscreenCanvas(w, h), null, moment()).convertToBlob({ type: 'image/png' }) })]); say('Copied the picture'); })());
@@ -57,7 +61,8 @@ export function ExportDialog({ onClose, onSound }: { onClose: () => void; onSoun
           <LowResLayer project={project} />
           {moving && !project.filmed && !project.items.some((i) => i.motions?.length || i.keys?.length || i.changes?.length || (i.type === 'cat' && i.parts.some((q) => q.keys))) && <p className="note">Nothing moves in this scene yet. Add a motion first, or export a PNG.</p>}
           {progress !== null ? <div className="row"><progress value={progress} max={1} aria-label="Export progress" /><button type="button" onClick={() => stop.current?.abort(new DOMException('Cancelled', 'AbortError'))}>Cancel</button></div>
-            : <div className="row"><button type="button" className="primary" onClick={() => { endEdit(); void run(); }}>Export {format.toUpperCase()}</button>{!moving && <button type="button" onClick={copy}>Copy picture</button>}</div>}
+            : <div className="row"><button type="button" className="primary" onClick={() => { endEdit(); void run(); }}>Export {format.toUpperCase()}</button>{sharing && <button type="button" onClick={() => { endEdit(); if (made) guard(share(made)); else void run(true); }}>{made ? 'It’s ready, share it' : 'Share'}</button>}{!moving && <button type="button" onClick={copy}>Copy picture</button>}</div>}
+          <button type="button" className="link" onClick={onVersions}>Export several versions at once</button>
         </div>
       </div>
     </Dialog>

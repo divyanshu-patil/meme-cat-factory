@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { crc32 } from 'node:zlib';
 import { test } from 'node:test';
 import { NOISES, RATE, lay } from './audio.ts';
-import { Gif, gifDelays, lzw, mp4, palette } from './encode.ts';
+import { Gif, gifDelays, lzw, mp4, palette, zip } from './encode.ts';
 import { FACES, type Face, lidded, mouthOf } from './art/cats.ts';
 import { type Pixels, applyLiquid, backdrop, blank, combine, grow, liquid, liquify, splitSheet, wand, warp } from './pixels.ts';
 import { FIELD, type Group, combo, press, show } from './ui/keys.ts';
-import { MOTIONS, type MotionId, POSES, addChange, TEMPLATES, applyPose, around, at, evenGaps, facing, frameAt, inv, lengthOf, lineUp, makeCat, makeProject, makeProp, makeText, mat, mul, newFrame, now, pin, poseFrom, recast, setKey, shotAt, shotDelays, showFrame, snapshot, startOf, turned, tween, upgrade, vary, xf } from './scene.ts';
+import { MOTIONS, type MotionId, POSES, addChange, TEMPLATES, applyPose, around, at, evenGaps, facing, frameAt, inv, lengthOf, lineUp, makeCat, makeProject, makeProp, makeText, mat, mul, newFrame, now, pin, poseFrom, recast, setKey, shotAt, shotDelays, showFrame, snapshot, startOf, turned, tween, upgrade, vary, versions, xf } from './scene.ts';
 
 const box = (img: Pixels, x0: number, y0: number, w: number, h: number, c = [200, 80, 40, 255]) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) img.data.set(c, (y * img.width + x) * 4); return img; };
 const alphaSum = (p: Pixels) => { let s = 0; for (let k = 3; k < p.data.length; k += 4) s += p.data[k]; return s; };
@@ -69,6 +70,17 @@ test('lining up and even gaps', () => {
   assert.deepEqual(lineUp(a, all, 'right'), [110, 0]); assert.deepEqual(lineUp(c, all, 'middle'), [0, 42.5]); assert.deepEqual(lineUp(b, all, 'top'), [0, -50]); assert.deepEqual(lineUp(b, all, 'center'), [-45, 0]);
   const d = evenGaps([a, b, c], 0); assert.deepEqual(d, [0, 0, 20]); assert.equal(c[0] + d[2] - a[2], b[0] - (c[2] + d[2])); // 30 | 60..70 | 100
 });
+test('versions: every combination, in every frame, with the original untouched', () => {
+  const c = makeCat('ginger'), top = makeText('a', { y: 100 }), low = makeText('b', { y: 900 }), p = makeProject('meme', [low, c, makeProp('glasses', c), top]), none = { cats: [], faces: [], words: [], colours: [], props: [] }, a = newFrame(p), b = newFrame(p); Object.assign(p, { frames: [a, b], frame: b.id, filmed: true }); pin(p); const was = JSON.stringify(p);
+  const { total, list } = versions(p, { cats: ['tuxedo', 'mochi'], faces: [{ id: 'sad', name: 'Sad', face: 'sad' }, { id: 'me', name: 'Me', face: 'happy', eyes: { ...c.eyes, open: 1 } }], words: ['one | two', 'three'], colours: ['#ff0000'], props: ['shades'] }, c.id); assert.equal(total, 8); assert.equal(list.length, 8); assert.equal(new Set(list.map((v) => v.key)).size, 8); assert.equal(JSON.stringify(p), was);
+  for (const { project: q } of list) { assert.equal(q.items, q.frames![1].items); for (const f of q.frames!) { const k = f.items.find((i) => i.type === 'cat')!; assert.ok(k.char !== 'ginger' && k.face !== 'blank' && f.bg.a === '#ff0000'); assert.deepEqual(f.items.flatMap((i) => (i.type === 'prop' ? [i.asset] : [])), ['shades']); } }
+  const words = (n: number) => list[n].project.items.flatMap((i) => (i.type === 'text' ? [i.text] : [])); assert.deepEqual([words(0), words(1)], [['two', 'one'], ['b', 'three']]); assert.equal(versions(makeProject('', [c]), { ...none, words: ['hi'] }, c.id).list[0].project.items.length, 2);
+  assert.equal(versions(p, { ...none, colours: Array.from({ length: 99 }, (_, i) => `#0000${10 + (i % 90)}`) }).list.length, 60);
+});
+test('ZIP: sizes, checksums and offsets hold up', () => {
+  const files = [{ name: 'été.png', data: Uint8Array.of(1, 2, 3) }, { name: 'b.gif', data: new Uint8Array(700).fill(9) }], z = zip(files), v = new DataView(z.buffer), end = z.length - 22; assert.equal(v.getUint32(end, true), 0x06054b50); let at = v.getUint32(end + 16, true);
+  for (const f of files) { const n = v.getUint16(at + 28, true), from = v.getUint32(at + 42, true), data = z.subarray(from + 30 + n, from + 30 + n + f.data.length); assert.equal(new TextDecoder().decode(z.subarray(at + 46, at + 46 + n)), f.name); assert.deepEqual([...data], [...f.data]); assert.equal(v.getUint32(at + 16, true), crc32(f.data)); at += 46 + n; } assert.equal(at, end);
+});
 test('variations leave the original alone', () => { for (const t of TEMPLATES) for (const w of ['cat', 'expression', 'prop', 'background'] as const) { const p = t.make(), was = JSON.stringify(p), q = vary(p, w, ['mochi', 'biscuit', 'inky']); assert.equal(JSON.stringify(p), was); assert.notEqual(q.id, p.id); assert.notEqual(JSON.stringify(q.items) + JSON.stringify(q.bg), JSON.stringify(p.items) + JSON.stringify(p.bg), `${t.id} ${w}`); } });
 test('matrices invert', () => { const m = mul(mat({ x: 5, y: -9, rot: 33, sx: 2, sy: 0.5, flip: true }), mat({ rot: 80, x: 3 })), [x, y] = at(inv(m), ...at(m, 12, 34)); assert.ok(Math.abs(x - 12) < 1e-9 && Math.abs(y - 34) < 1e-9); });
 
@@ -93,10 +105,19 @@ test('mesh warp: an untouched grid changes nothing, a moved grid moves pixels', 
   warp(s, grid(0), 3, [0, 0, 60, 60], a); assert.ok(a.data.every((v, k) => k % 4 === 3 ? Math.abs(v - s.data[k]) < 3 : true)); warp(s, grid(10), 3, [0, 0, 60, 60], b); assert.equal(b.data[(30 * 60 + 45) * 4 + 3], 255); assert.equal(b.data[(30 * 60 + 22) * 4 + 3], 0);
 });
 
-test('GIF: LZW decodes back to the same pixels past the 4096-code limit', () => {
-  const px = Uint8Array.from({ length: 60000 }, (_, i) => (Math.imul(i ^ (i >> 3), 2654435761) >>> 24) & (i % 700 < 300 ? 255 : 3)), z = lzw(px, 8), out: number[] = [];
+function unlzw(z: Uint8Array): number[] {
+  const out: number[] = [];
   let bits = 0, n = 0, i = 0, size = 9, dict: number[][] = [], prev: number[] | null = null; const reset = () => { dict = Array.from({ length: 258 }, (_, k) => [k]); size = 9; prev = null; }; reset();
   for (;;) { while (n < size) { bits |= z[i++] << n; n += 8; } const c = bits & ((1 << size) - 1); bits >>>= size; n -= size; if (c === 256) { reset(); continue; } if (c === 257) break; const e: number[] = dict[c] ?? [...prev!, prev![0]]; for (const v of e) out.push(v); if (prev && dict.length < 4096) dict.push([...(prev as number[]), e[0]]); if (dict.length === 1 << size && size < 12) size++; prev = e; }
+  return out;
+}
+test('GIF: a flat white background stays pure white next to near-white shading', async () => {
+  const w = 64, s = { width: w, height: w, data: new Uint8ClampedArray(w * w * 4).fill(255) }; for (let i = 0; i < w * 8; i++) s.data.fill(236 + (i % 18), i * 4, i * 4 + 3); // the shading comes first, as it does above a cat
+  const pal = palette([s], 8), g = new Gif(w, w, pal, false, true); g.frame(s, 4); const b = new Uint8Array(await g.finish().arrayBuffer()), table = b.subarray(13, 781), at = 781 + 19 + 8 + 10 + 1; let o = at; const z: number[] = []; while (b[o]) { z.push(...b.subarray(o + 1, o + 1 + b[o])); o += b[o] + 1; }
+  const px = unlzw(Uint8Array.from(z)); assert.equal(px.length, w * w); assert.deepEqual([...table.subarray(px.at(-1)! * 3, px.at(-1)! * 3 + 3)], [255, 255, 255]); assert.ok(px.slice(w * 8).every((v) => v === px.at(-1)));
+});
+test('GIF: LZW decodes back to the same pixels past the 4096-code limit', () => {
+  const px = Uint8Array.from({ length: 60000 }, (_, i) => (Math.imul(i ^ (i >> 3), 2654435761) >>> 24) & (i % 700 < 300 ? 255 : 3)), z = lzw(px, 8), out = unlzw(z);
   assert.equal(out.length, px.length); assert.ok(px.every((v, k) => v === out[k]));
 });
 test('GIF: palette keeps distinct colours and timing adds up', async () => {
