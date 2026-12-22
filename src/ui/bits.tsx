@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useId, useRef } from 'react';
+import { type Group, show, withKey } from './keys.ts';
 
 const PATHS = {
-  panel: 'M4 5h16v14H4zM10 5v14',
+  panel: 'M4 5h16v14H4zM10 5v14', keyboard: 'M3 6h18v12H3zM7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8',
   pixels: 'M4 20v-5h5v-5h5V5h6v15z',
   bubble: 'M4 5h16v11h-8l-5 4v-4H4z', arrow: 'M4 19L19 5M10 5h9v9',
   search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20',
@@ -14,8 +15,8 @@ const PATHS = {
 export type IconName = keyof typeof PATHS;
 export const Icon = ({ name, fill }: { name: IconName; fill?: boolean }) => <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" fill={fill ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={name === 'more' ? 3.2 : 1.9} strokeLinecap="round" strokeLinejoin="round"><path d={PATHS[name]} /></svg>;
 
-export function IconButton({ icon, label, on, fill, ...rest }: { icon: IconName; label: string; on?: boolean; fill?: boolean } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button type="button" className="icon-btn" title={label} aria-label={label} aria-pressed={on} {...rest}><Icon name={icon} fill={fill} /></button>;
+export function IconButton({ icon, label, on, fill, keys, ...rest }: { icon: IconName; label: string; on?: boolean; fill?: boolean; /** its shortcut, for the tooltip */ keys?: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" className="icon-btn" title={withKey(label, keys)} aria-label={label} aria-pressed={on} {...rest}><Icon name={icon} fill={fill} /></button>;
 }
 
 /** A panel edge to drag, or to move with the arrow keys. `grow` is the direction that makes the panel bigger. */
@@ -63,6 +64,11 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     </dialog>
   );
 }
+export function Shortcuts({ groups, onClose }: { groups: readonly Group[]; onClose: () => void }) {
+  return <Dialog title="Keyboard shortcuts" onClose={onClose}><div className="keys">{groups.map(([name, rows]) => <section key={name}><h3>{name}</h3><dl>{rows.filter((r) => r[1]).map(([c, label, , as]) => <div key={label}><dt>{label}</dt><dd><kbd>{as ?? show(c)}</kbd></dd></div>)}</dl></section>)}</div></Dialog>;
+}
+/** Puts the cursor in the selected layer's words, with all of them selected so typing replaces them. */
+export const typeWords = () => { setTimeout(() => { const t = document.querySelector<HTMLTextAreaElement>('.inspector textarea'); t?.focus(); t?.select(); }); };
 /** Opens the system file picker. */
 export const pickFiles = (accept: string, many = false) => new Promise<File[]>((ok) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = many; i.id = 'file-picker'; i.hidden = true; document.body.append(i); const done = (f: File[]) => { i.remove(); ok(f); }; i.onchange = () => done([...(i.files ?? [])]); i.oncancel = () => done([]); i.click(); });
 export function download(blob: Blob, name: string) { const a = document.createElement('a'), url = URL.createObjectURL(blob); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000); }

@@ -19,13 +19,13 @@ function Actions({ sel }: { sel: Sel }) {
   const p = useEditor((s) => s.project), o = target(p, sel), i = itemOf(p, sel); if (!o || !i) return null; const now = shown(p, sel)!;
   return (
     <div className="actions" role="toolbar" aria-label="Arrange">
-      {i.type !== 'lowres' && <><IconButton icon="flip" label="Flip" onClick={() => move(sel, { flip: !now.flip }, '')} />
-      <IconButton icon="copy" label="Duplicate" onClick={() => duplicate(sel)} /></>}
-      {!(i.type === 'lowres' && i.one) && <><IconButton icon="up" label="Bring forward" onClick={() => arrange(sel, 1)} />
-      <IconButton icon="down" label="Send backward" onClick={() => arrange(sel, -1)} /></>}
-      <IconButton icon={o.locked ? 'lock' : 'open'} label={o.locked ? 'Unlock' : 'Lock in place'} on={!!o.locked} onClick={() => flag(sel, 'locked')} />
-      <IconButton icon={o.hidden ? 'shut' : 'eye'} label={o.hidden ? 'Show' : 'Hide'} on={!!o.hidden} onClick={() => flag(sel, 'hidden')} />
-      <IconButton icon="trash" label="Delete" disabled={o.locked} onClick={() => remove(sel)} />
+      {i.type !== 'lowres' && <><IconButton icon="flip" label="Flip" keys="Shift+H" onClick={() => move(sel, { flip: !now.flip }, '')} />
+      <IconButton icon="copy" label="Duplicate" keys="Mod+D" onClick={() => duplicate(sel)} /></>}
+      {!(i.type === 'lowres' && i.one) && <><IconButton icon="up" label="Bring forward" keys="]" onClick={() => arrange(sel, 1)} />
+      <IconButton icon="down" label="Send backward" keys="[" onClick={() => arrange(sel, -1)} /></>}
+      <IconButton icon={o.locked ? 'lock' : 'open'} label={o.locked ? 'Unlock' : 'Lock in place'} keys="Shift+L" on={!!o.locked} onClick={() => flag(sel, 'locked')} />
+      <IconButton icon={o.hidden ? 'shut' : 'eye'} label={o.hidden ? 'Show' : 'Hide'} keys="H" on={!!o.hidden} onClick={() => flag(sel, 'hidden')} />
+      <IconButton icon="trash" label="Delete" keys="Delete" disabled={o.locked} onClick={() => remove(sel)} />
     </div>
   );
 }
@@ -111,7 +111,7 @@ function TextPanel({ text, sel }: { text: Caption; sel: Sel }) {
   const up = (f: (q: Caption) => void, what = '') => edit((p) => f(p.items.find((i) => i.id === text.id) as Caption), what && what + text.id);
   return (
     <Section title="Caption">
-      <label className="field"><span className="sr">Words</span><textarea rows={3} autoFocus value={text.text} onChange={(e) => up((q) => { q.text = e.target.value; }, 'text')} /></label>
+      <label className="field"><span className="sr">Words</span><textarea rows={3} value={text.text} onChange={(e) => up((q) => { q.text = e.target.value; }, 'text')} /></label>
       <div className="presets">{Object.entries(TEXT_STYLES).map(([name, st]) => <button key={name} type="button" onClick={() => up((q) => Object.assign(q, st))}>{name}</button>)}</div>
       <label className="field"><span>Font</span><select value={text.font} onChange={(e) => up((q) => { q.font = e.target.value; })}>{FONTS.map((f) => <option key={f}>{f}</option>)}</select></label>
       <Slider label="Text size" value={text.size} min={16} max={320} step={1} show={pixels} onChange={(v) => up((q) => { q.size = v; }, 'fs')} onDone={endEdit} />

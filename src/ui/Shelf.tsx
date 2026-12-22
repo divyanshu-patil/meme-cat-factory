@@ -5,6 +5,7 @@ import { activeCat, addPicture, addProp, catIn, catSize, edit, get, guard, heldB
 import { characters, facesOf, lib, picture, ranked, removeAsset, removeFrom, removePack, saveTo, toggleFav, touchRecent } from '../library.ts';
 import { type Cat, type Pose, type Project, type Twist, EYES, FACE_NAMES, POSES, TEMPLATES, applyPose, facing, makeCat, makeProp, makeProject, poseFrom, propAt, uid, vary } from '../scene.ts';
 import { Icon, IconButton, pickFiles } from './bits.tsx';
+import { withKey } from './keys.ts';
 import { PartsShelf } from './Parts.tsx';
 import { BODY_CROP, CHEST_CROP, type Crop, HEAD_CROP, Thumb } from './Thumb.tsx';
 
@@ -81,7 +82,7 @@ export function Shelf({ onImport, open: showing, onClose }: { onImport: (o: { pa
 
   return (
     <aside className="shelf" aria-label="Library" hidden={!showing}>
-      <div className="search"><Icon name="search" /><input type="search" placeholder="Search everything" aria-label="Search the library" value={query} onChange={(e) => setQuery(e.target.value)} /><IconButton icon="close" label="Close library" onClick={onClose} /></div>
+      <div className="search"><Icon name="search" /><input type="search" placeholder="Search everything" aria-label="Search the library" title={withKey('Search the library', '/')} value={query} onChange={(e) => setQuery(e.target.value)} /><IconButton icon="close" label="Close library" keys={'\\'} onClick={onClose} /></div>
       {!q && <div className="tabs" role="tablist" aria-label="Library">{TABS.map((t) => <button key={t} type="button" role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}</button>)}</div>}
       <div className="shelf-scroll" role="tabpanel">{cats}{see('Parts') && <PartsShelf query={q} onImport={onImport} />}{poses}{expr}{props}{scenes}</div>
     </aside>

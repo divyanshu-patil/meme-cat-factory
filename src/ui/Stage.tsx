@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { propById } from '../art/props.ts';
-import { addPicture, addProp, edit, endEdit, get, guard, itemOf, moment, move, open, partOf, set, shown, target, useArt, useEditor, watch } from '../editor.ts';
+import { addPicture, addProp, edit, endEdit, get, guard, itemOf, moment, move, open, partOf, playPause, set, shown, target, useArt, useEditor, watch } from '../editor.ts';
 import { lib, listProjects, onArt } from '../library.ts';
 import { type Box, type Sel, ctxOf, drawFinal, outline, parentFrame, pick } from '../render.ts';
 import { type Mat, type Project, type Xf, SLOT_NAMES, at, inv, isLimb, makeProp, mat, mul } from '../scene.ts';
-import { IconButton } from './bits.tsx';
+import { IconButton, typeWords } from './bits.tsx';
+import { withKey } from './keys.ts';
 import { drill } from './Parts.tsx';
 const { PI, abs, atan2, hypot, max, min, round } = Math;
 
@@ -14,7 +15,7 @@ interface Drag { sel: Sel; kind: 'move' | 'limb' | Grip | 'pan'; p0: [number, nu
 const SAFE = 0.06;
 
 export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuides: () => void; /** set while the library is closed */ onLibrary?: () => void }) {
-  const wrap = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), drag = useRef<Drag | null>(null), space = useRef(false), fitted = useRef(true);
+  const wrap = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), drag = useRef<Drag | null>(null), space = useRef(false), tapped = useRef(false), fitted = useRef(true);
   const [cam, setCam] = useState<Camera>({ z: 0.5, x: 0, y: 0 }), camRef = useRef(cam); camRef.current = cam;
   const [snap, setSnap] = useState<{ x?: number; y?: number }>({}), [size, setSize] = useState({ w: 0, h: 0 }), [grabbing, setGrabbing] = useState(false);
   const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), playing = useEditor((s) => s.playing), time = useEditor((s) => (s.playing ? 0 : s.time)); useArt();
@@ -41,11 +42,13 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
       e.preventDefault(); fitted.current = false; const r = el.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
       setCam((c) => { if (!(e.ctrlKey || e.metaKey)) return { ...c, x: c.x - e.deltaX, y: c.y - e.deltaY }; const z = min(6, max(0.08, c.z * Math.exp(-e.deltaY * 0.008))), k = z / c.z; return { z, x: mx - (mx - c.x) * k, y: my - (my - c.y) * k }; });
     };
-    const key = (e: KeyboardEvent) => { if (e.code === 'Space' && !(e.target as HTMLElement).closest('input,textarea,select,button,dialog')) { space.current = e.type === 'keydown'; if (e.type === 'keydown') e.preventDefault(); } };
+    const key = (e: KeyboardEvent) => { if (e.code === 'Space' && !(e.target as HTMLElement).closest('input,textarea,select,button') && !document.querySelector('dialog[open]')) { e.preventDefault(); if (e.type === 'keyup' && space.current && tapped.current) playPause(); space.current = e.type === 'keydown'; if (!e.repeat) tapped.current = space.current; } };
     el.addEventListener('wheel', wheel, { passive: false }); addEventListener('keydown', key); addEventListener('keyup', key);
     return () => { el.removeEventListener('wheel', wheel); removeEventListener('keydown', key); removeEventListener('keyup', key); };
   }, []);
   const zoom = (k: number) => { fitted.current = false; setCam((c) => { const z = min(6, max(0.08, c.z * k)), q = z / c.z, mx = size.w / 2, my = size.h / 2; return { z, x: mx - (mx - c.x) * q, y: my - (my - c.y) * q }; }); };
+
+  camera.zoom = zoom; camera.fit = fit; camera.actual = () => zoom(1 / camRef.current.z);
 
   const point = (e: { clientX: number; clientY: number }): [number, number] => { const r = wrap.current!.getBoundingClientRect(), c = camRef.current; return [(e.clientX - r.left - c.x) / c.z, (e.clientY - r.top - c.y) / c.z]; };
 
@@ -56,7 +59,7 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
       drag.current = { p0: p, screen: [e.clientX, e.clientY], frame: d.kind === 'pan' ? [1, 0, 0, 1, 0, 0] : parentFrame(s.project, d.sel, moment()), from: o ? { ...o } : { x: 0, y: 0, rot: 0, sx: 1, sy: 1 }, pivot: [0, 0], cam: camRef.current, moved: false, tag: 'drag' + Date.now(), ...d };
       wrap.current!.setPointerCapture(e.pointerId); setGrabbing(true);
     };
-    if (e.button === 1 || space.current) return start({ sel: { item: '' }, kind: 'pan' });
+    if (e.button === 1 || space.current) { tapped.current = false; return start({ sel: { item: '' }, kind: 'pan' }); }
     if (s.playing) set({ playing: false });
     if (grip && s.sel) { const o = outline(s.project, s.sel, moment()); if (o) start({ sel: s.sel, kind: grip, pivot: o.pivot, box: o.box, m: o.m }); return; }
     const n = pick(s.project, moment(), ...p); if (!n) { set({ sel: null }); return; }
@@ -119,7 +122,7 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
   const empty = !project.items.length, [last, setLast] = useState<Project>(); useEffect(() => { if (empty) guard(listProjects().then((l) => setLast(l.find((p) => p.items.length && p.id !== get().project.id)))); }, [empty]);
 
   return (
-    <div ref={wrap} className={`stage${grabbing ? ' grabbing' : ''}`} onPointerDown={down} onPointerMove={moveTo} onPointerUp={up} onPointerCancel={up} onDragOver={(e) => e.preventDefault()} onDrop={drop} aria-label="Meme canvas" role="application">
+    <div ref={wrap} className={`stage${grabbing ? ' grabbing' : ''}`} onPointerDown={down} onPointerMove={moveTo} onPointerUp={up} onPointerCancel={up} onDragOver={(e) => e.preventDefault()} onDrop={drop} onDoubleClick={typeWords} aria-label="Meme canvas" role="application">
       <canvas ref={canvas} />
       <svg className="overlay" width={size.w} height={size.h} aria-hidden="true">
         {snap.x !== undefined && <line className="snap" x1={cam.x + snap.x * cam.z} x2={cam.x + snap.x * cam.z} y1={cam.y} y2={cam.y + project.h * cam.z} />}
@@ -136,12 +139,12 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
         </>}
       </svg>
       {empty && <div className="empty"><p>{onLibrary ? 'Drop a picture here, or' : 'Pick a cat on the left, or drop a picture here.'}</p>{onLibrary && <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={onLibrary}>Pick a cat</button>}{last && <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => guard(open(last))}>Continue “{last.name}”</button>}</div>}
-      <div className="view-tools" onPointerDown={(e) => e.stopPropagation()}>
-        <IconButton icon="guides" label={guides ? 'Hide guides and safe margins' : 'Show guides and safe margins'} on={guides} onClick={onGuides} />
-        <button type="button" className="icon-btn" aria-label="Zoom out" title="Zoom out" onClick={() => zoom(1 / 1.25)}>−</button>
-        <button type="button" className="zoom" title="Actual size" onClick={() => zoom(1 / cam.z)}>{round(cam.z * 100)}%</button>
-        <button type="button" className="icon-btn" aria-label="Zoom in" title="Zoom in" onClick={() => zoom(1.25)}>+</button>
-        <IconButton icon="fit" label="Fit canvas to window" onClick={fit} />
+      <div className="view-tools" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+        <IconButton icon="guides" label={guides ? 'Hide guides and safe margins' : 'Show guides and safe margins'} keys="G" on={guides} onClick={onGuides} />
+        <button type="button" className="icon-btn" aria-label="Zoom out" title={withKey('Zoom out', '-')} onClick={() => zoom(1 / 1.25)}>−</button>
+        <button type="button" className="zoom" title={withKey('Actual size', '1')} onClick={camera.actual}>{round(cam.z * 100)}%</button>
+        <button type="button" className="icon-btn" aria-label="Zoom in" title={withKey('Zoom in', '+')} onClick={() => zoom(1.25)}>+</button>
+        <IconButton icon="fit" label="Fit canvas to window" keys="0" onClick={fit} />
       </div>
       <p className="hint" key={time}>{hint(sel)}</p>
     </div>
@@ -160,6 +163,8 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
   }
 }
 // the paint loop outlives renders, so it reads the current setting from here
+/** The view controls of the canvas on screen, for the keyboard. */
+export const camera = { zoom: (_: number) => {}, fit: () => {}, actual: () => {} };
 const guidesRef = { current: false };
 export const setGuides = (on: boolean) => { guidesRef.current = on; };
 
@@ -173,6 +178,7 @@ function hint(sel: Sel | null) {
   const { project } = get(), i = itemOf(project, sel), part = partOf(i, sel); if (!i) return project.items.length ? 'Click anything to edit it. Drag a head, paw or tail to pose it.' : '';
   if (part) return part.slot === 'head' ? 'Drag to move the head. It snaps back to the neck when close.' : part.slot === 'torso' ? 'Only the belly moves now. Click “Whole cat” on the right to move everything again.' : isLimb(part.slot) ? `Drag to swing the ${SLOT_NAMES[part.slot].toLowerCase()}. Hold Option (Alt) to slide it freely.` : '';
   if (i.type === 'cat') return 'Drag the belly to move the cat. Click it again to edit only the belly.';
+  if (i.type === 'text' || (i.type === 'shape' && i.kind !== 'line' && i.kind !== 'arrow')) return 'Double-click it or press Enter to change the words.';
   if (i.type === 'prop' && i.attach) return 'Attached to the cat, so it follows every movement.';
   return '';
 }

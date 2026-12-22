@@ -36,6 +36,7 @@ export const redo = () => go('future', 'past');
 async function save() { clearTimeout(timer); timer = undefined; if (!state.project.items.length && !state.past.length) return; /* an untouched blank canvas isn't worth keeping */ try { await saveProject(state.project); set({ saved: 'saved' }); } catch (e) { console.error(e); set({ saved: 'failed' }); } }
 function autosave() { clearTimeout(timer); if (state.saved !== 'saving') set({ saved: 'saving' }); timer = setTimeout(() => void save(), 500); }
 export const saveNow = save;
+export const playPause = () => { const { project: p, playing, time } = state; if (p.animated) set({ playing: !playing, time: !playing && time >= p.duration ? 0 : time }); };
 export const unsaved = () => timer !== undefined;
 /** A reload comes back to the same meme; a new visit starts blank. */
 export const HERE = 'open-meme';
@@ -97,22 +98,36 @@ export function turn(c: Cat, view: Cat['view']) {
   const real = isReal(c.char), from = restOrder(c.view, real), was = c.parts.map((q) => q.slot), untouched = from.every((s, i) => was[i] === s); c.view = view;
   if (untouched) { const o = restOrder(view, real); c.parts.sort((a, b) => o.indexOf(a.slot) - o.indexOf(b.slot)); }
 }
-export function duplicate(s: Sel) {
-  const i = itemOf(state.project, s), q = partOf(i, s); if (!i) return;
-  if (q) { const copy: Part = { ...structuredClone(q), id: uid(), x: q.x + 40, y: q.y + 20 }; edit((p) => { const c = catIn(p, i.id), k = c.parts.findIndex((o) => o.id === q.id); c.parts.splice(k + 1, 0, copy); }); set({ sel: { item: i.id, part: copy.id } }); return; }
-  const copy = structuredClone(i); copy.id = uid(); const solo = state.project.items.filter((o): o is LowRes => o.type === 'lowres' && o.one === i.id).map((o) => ({ ...structuredClone(o), id: uid(), one: copy.id })); if (!(copy.type === 'prop' && copy.attach)) { copy.x += 60; copy.y += 30; copy.keys?.forEach((k) => { k.x += 60; k.y += 30; }); } else { copy.x += 24; copy.y += 24; }
+/** Adds a copy of a layer, from this meme or from an earlier state of any meme. */
+export function duplicate(s: Sel, from = state.project): boolean {
+  const i = itemOf(from, s), q = partOf(i, s), here = state.project; if (!i || i.type === 'lowres') return false;
+  if (q && !here.items.some((o) => o.id === i.id)) { say('That part’s cat isn’t in this meme. Copy the whole cat instead.', true); return false; }
+  if (q) { const copy: Part = { ...structuredClone(q), id: uid(), x: q.x + 40, y: q.y + 20 }; edit((p) => { const c = catIn(p, i.id), k = c.parts.findIndex((o) => o.id === q.id); c.parts.splice(k + 1, 0, copy); }); set({ sel: { item: i.id, part: copy.id } }); return true; }
+  const copy = structuredClone(i); copy.id = uid(); const solo = from.items.filter((o): o is LowRes => o.type === 'lowres' && o.one === i.id).map((o) => ({ ...structuredClone(o), id: uid(), one: copy.id })); if (copy.type === 'prop' && copy.attach && !here.items.some((o) => o.type === 'cat' && o.parts.some((p) => p.id === copy.attach!.part))) { const { attach, x, y, rot, sx, sy } = makeProp(copy.asset, activeCat(here, state.sel)); Object.assign(copy, { attach, x, y, rot, sx, sy }); } // whoever wore it is gone
+  else if (!(copy.type === 'prop' && copy.attach)) { copy.x += 60; copy.y += 30; copy.keys?.forEach((k) => { k.x += 60; k.y += 30; }); } else { copy.x += 24; copy.y += 24; }
   const extra: Item[] = [copy, ...solo];
-  if (copy.type === 'cat') { const ids = new Map(copy.parts.map((p) => [p.id, uid()])); for (const p of copy.parts) p.id = ids.get(p.id)!; for (const l of state.project.items) if (l.type === 'lowres' && l.one && ids.has(l.one)) extra.push({ ...structuredClone(l), id: uid(), one: ids.get(l.one)! }); for (const h of heldBy(state.project, i as Cat)) extra.push({ ...structuredClone(h), id: uid(), attach: { cat: copy.id, part: ids.get(h.attach!.part)! } }); }
-  edit((p) => p.items.push(...extra)); set({ sel: { item: copy.id } });
+  if (copy.type === 'cat') { const ids = new Map(copy.parts.map((p) => [p.id, uid()])); for (const p of copy.parts) p.id = ids.get(p.id)!; for (const l of from.items) if (l.type === 'lowres' && l.one && ids.has(l.one)) extra.push({ ...structuredClone(l), id: uid(), one: ids.get(l.one)! }); for (const h of heldBy(from, i as Cat)) extra.push({ ...structuredClone(h), id: uid(), attach: { cat: copy.id, part: ids.get(h.attach!.part)! } }); }
+  edit((p) => p.items.push(...extra)); set({ sel: { item: copy.id } }); return true;
 }
+let clip: { from: Project; sel: Sel } | undefined;
+export const copy = (s: Sel) => { clip = { from: state.project, sel: s }; };
+/** Pastes the copied layer, here or in another meme. Each paste lands a step further along. */
+export const paste = () => { if (clip && duplicate(clip.sel, clip.from)) copy(state.sel!); };
 const LAYERS = ['back', 'part', 'neck', 'top'] as const;
-export function arrange(s: Sel, by: 1 | -1) {
-  edit((p) => {
-    const i = itemOf(p, s)!; const hop = <T,>(l: T[], v: T) => { const a = l.indexOf(v), b = a + by; if (b >= 0 && b < l.length) [l[a], l[b]] = [l[b], l[a]]; };
-    if (i.type === 'cat' && s.part) hop(i.parts, i.parts.find((q) => q.id === s.part)!);
-    else if (i.type === 'prop' && i.attach) i.layer = LAYERS[Math.min(3, Math.max(0, LAYERS.indexOf(i.layer ?? 'part') + by))];
-    else { const loose = p.items.filter((o) => !(o.type === 'prop' && o.attach)), held = p.items.filter((o) => o.type === 'prop' && o.attach); hop(loose, i); p.items = [...loose, ...held]; }
-  });
+/** What a layer is stacked among, lowest first: its cat's parts, or everything that isn't tied to something else. */
+const peers = (p: Project, s: Sel | null): { id: string }[] => (s?.part ? catIn(p, s.item).parts : p.items.filter((i) => !tied(i)));
+/** Moves a layer up or down the stack. Infinity goes all the way. */
+export function arrange(s: Sel, by: number) {
+  const i = itemOf(state.project, s), to = (n: number, len: number) => Math.min(len - 1, Math.max(0, n + by));
+  if (i?.type === 'prop' && i.attach) { const a = LAYERS.indexOf(i.layer ?? 'part'), b = to(a, LAYERS.length); if (a !== b) edit((p) => { (itemOf(p, s) as Prop).layer = LAYERS[b]; }); return; }
+  const l = peers(state.project, s), a = l.findIndex((o) => o.id === (s.part ?? s.item)), b = to(a, l.length); if (a >= 0 && a !== b) reorder(s, s.part ? { item: s.item, part: l[b].id } : { item: l[b].id });
+}
+/** One level out: from a part or something worn to its cat, from an effect to its layer, then to nothing. */
+export const outer = (p: Project, s: Sel): Sel | null => { const i = itemOf(p, s); return s.part ? { item: s.item } : i?.type === 'prop' && i.attach ? { item: i.attach.cat } : i?.type === 'lowres' ? aim(p, s) : null; };
+/** Selects the layer above or below, going round at the ends. */
+export function step(by: 1 | -1) {
+  const { project: p, sel } = state, s = sel && !sel.part && tied(itemOf(p, sel)) ? outer(p, sel) : sel, l = peers(p, s), a = l.findIndex((o) => o.id === (s?.part ?? s?.item)), next = a < 0 ? l.at(by > 0 ? 0 : -1) : l[(a + by + l.length) % l.length];
+  if (next) set({ sel: s?.part ? { item: s.item, part: next.id } : { item: next.id } });
 }
 /** Drags one layer to another's place: whole objects among objects, parts within their cat. */
 export const canReorder = (a: Sel, b: Sel) => (a.part || b.part ? !!a.part && !!b.part && a.item === b.item && a.part !== b.part : a.item !== b.item && ![a, b].some((s) => tied(itemOf(state.project, s))));

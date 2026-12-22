@@ -149,6 +149,11 @@ progress { flex: 1; accent-color: var(--bean-deep); }
 .studio-view { grid-area: view; position: relative; overflow: hidden; touch-action: none; cursor: crosshair; } .studio-view.brushy { cursor: none; }
 .studio-options { grid-area: options; background: var(--paper); overflow-y: auto; } .stack-buttons { display: grid; gap: 6px; } .stack-buttons button { text-align: left; }
 
+.studio:focus { outline: none; }
+kbd { font: inherit; font-size: 12px; color: var(--soft); white-space: nowrap; }
+.studio-tools kbd { margin-left: auto; font-size: 11px; }
+.keys { columns: 3 230px; column-gap: 34px; } .keys section { break-inside: avoid; padding-bottom: 18px; } .keys h3 { margin-bottom: 4px; } .keys dl { margin: 0; }
+.keys dl div { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 3px 0; } .keys dd { margin: 0; flex: none; } .keys kbd { display: inline-block; min-width: 24px; text-align: center; background: var(--mist); color: var(--ink); border-radius: 7px; padding: 2px 7px; }
 .cut-bar { position: absolute; inset: auto auto 18px 50%; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; background: var(--paper); border-radius: 14px; box-shadow: 0 4px 18px rgb(34 27 49 / .18); white-space: nowrap; cursor: default; }
 .toast { position: fixed; inset: auto auto 26px 50%; transform: translateX(-50%); margin: 0; border: 0; background: var(--ink); color: #fff; border-radius: 99px; padding: 10px 20px; max-width: min(620px, 92vw); z-index: 9; } .toast.bad { background: var(--bean-deep); border-radius: 14px; }
 

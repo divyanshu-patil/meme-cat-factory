@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Gif, gifDelays, lzw, mp4, palette } from './encode.ts';
 import { type Pixels, applyLiquid, backdrop, blank, combine, grow, liquid, liquify, splitSheet, wand, warp } from './pixels.ts';
+import { FIELD, type Group, combo, press, show } from './ui/keys.ts';
 import { MOTIONS, type MotionId, POSES, TEMPLATES, applyPose, at, facing, frameAt, inv, makeCat, makeProject, makeProp, mat, mul, poseFrom, recast, setKey, snapshot, turned, tween, upgrade, vary, xf } from './scene.ts';
 
 const box = (img: Pixels, x0: number, y0: number, w: number, h: number, c = [200, 80, 40, 255]) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) img.data.set(c, (y * img.width + x) * 4); return img; };
@@ -32,6 +33,15 @@ test('swapping between photo and plush cats adds and removes ears, eyes and muzz
 test('the head turns without the body, and old cats gain a separate nose once', () => {
   const c = makeCat('ginger', { view: 'left' }); c.look = 'front'; assert.equal(facing(c, 'eyeL'), 'front'); assert.equal(facing(c, 'torso'), 'left'); assert.equal(turned(c, 'torso'), c);
   const p = makeProject('', [makeCat('ginger')]), cat = p.items[0] as typeof c; cat.parts = cat.parts.filter((q) => q.slot !== 'nose'); upgrade(p); assert.equal(cat.parts.length, 12); delete p.v; upgrade(p); assert.deepEqual(cat.parts.map((q) => q.slot).slice(-2), ['mouth', 'nose']);
+});
+test('keys are named the same on every keyboard, and fields keep their own', () => {
+  const k = (key: string, o: object = {}) => { const e = { key, code: '', getModifierState: () => false, preventDefault: () => { e.stopped = true; }, stopped: false, target: { matches: () => false, closest: () => null }, ...o }; return e as unknown as KeyboardEvent & { stopped: boolean }; };
+  assert.equal(combo(k('z', { metaKey: true, shiftKey: true })), 'Mod+Shift+Z'); assert.equal(combo(k('?', { shiftKey: true })), '?'); assert.equal(combo(k('ArrowUp', { shiftKey: true })), 'Shift+ArrowUp'); assert.equal(combo(k('T')), 'T');
+  assert.equal(combo(k('я', { code: 'KeyZ', ctrlKey: true })), 'Mod+Z'); assert.equal(combo(k('[', { ctrlKey: true, altKey: true, getModifierState: () => true })), '[');
+  assert.equal(show('Mod+Shift+Z Mod+Y', true), '⇧⌘Z'); assert.equal(show('Mod+Shift+Z', false), 'Ctrl+Shift+Z'); assert.equal(show('+ =', true), '+');
+  const ran: string[] = [], table: Group[] = [['', [['R', '', () => ran.push('box')], ['Mod+S', '', () => ran.push('save')], ['ArrowUp', '', () => ran.push('up')], ['Mod+C', '', () => false]]]], field = { matches: (q: string) => q === FIELD, closest: () => null, blur: () => ran.push('left') };
+  for (const e of [k('r'), k('r', { repeat: true }), k('r', { target: field }), k('ArrowUp', { repeat: true }), k('s', { ctrlKey: true, target: field }), k('Escape', { target: field })]) press(e, table); assert.deepEqual(ran, ['box', 'up', 'save', 'left']);
+  const c = k('c', { metaKey: true }); press(c, table); assert.equal(c.stopped, false);
 });
 test('variations leave the original alone', () => { for (const t of TEMPLATES) for (const w of ['cat', 'expression', 'prop', 'background'] as const) { const p = t.make(), was = JSON.stringify(p), q = vary(p, w, ['mochi', 'biscuit', 'inky']); assert.equal(JSON.stringify(p), was); assert.notEqual(q.id, p.id); assert.notEqual(JSON.stringify(q.items) + JSON.stringify(q.bg), JSON.stringify(p.items) + JSON.stringify(p.bg), `${t.id} ${w}`); } });
 test('matrices invert', () => { const m = mul(mat({ x: 5, y: -9, rot: 33, sx: 2, sy: 0.5, flip: true }), mat({ rot: 80, x: 3 })), [x, y] = at(inv(m), ...at(m, 12, 34)); assert.ok(Math.abs(x - 12) < 1e-9 && Math.abs(y - 34) < 1e-9); });

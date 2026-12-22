@@ -2,34 +2,34 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { guard, say, useEditor } from '../editor.ts';
 import { type Combine, type Crunch, type Liquid, type LiquifyMode, type LocalMode, type Mask, type Pixels, type Pt, type Rect, type Tone, adjust, alphaMask, applyLiquid, applyMask, backdrop, blank, bounds, combine, crunch, feather, grow, invert, liquid, liquify, localDab, spaced, wand, warp } from '../pixels.ts';
 import { type Sel, ctxOf } from '../render.ts';
-import { Choice, Color, Icon, IconButton, type IconName, Slider, Toggle, degrees, pixels } from './bits.tsx';
+import { Choice, Color, Icon, IconButton, type IconName, Shortcuts, Slider, Toggle, degrees, pixels } from './bits.tsx';
+import { type Group, press, show, withKey } from './keys.ts';
 import { type Subject, type SubjectKey, add, choices, load } from './subjects.ts';
 const { PI, abs, atan2, ceil, cos, floor, hypot, max, min, random, round, sin } = Math;
 
 const TOOLS = {
-  move: ['Move', 'move', 'Drag to move the selection, or the whole picture.'],
-  rect: ['Box select', 'rect', 'Drag a box. Hold Shift to add, Option (Alt) to subtract.'],
-  ellipse: ['Oval select', 'ellipse', 'Drag an oval. Hold Shift to add, Option (Alt) to subtract.'],
-  lasso: ['Lasso cut-out', 'lasso', 'Draw around what you want, or click point by point and finish on the first one. Then choose Cut out.'],
-  wand: ['Magic wand', 'wand', 'Click an area to select everything of a similar colour.'],
-  brush: ['Brush', 'brush', 'Paint.'],
-  fur: ['Fur brush', 'fur', 'Stroke in the direction the hair should lie.'],
-  eraser: ['Eraser', 'eraser', 'Rub out to transparent.'],
-  fill: ['Fill', 'fill', 'Click to pour colour into an area.'],
-  gradient: ['Gradient', 'gradient', 'Drag from where the colour starts to where it fades out.'],
-  shape: ['Shape', 'shape', 'Drag to draw a box, oval or line.'],
-  picker: ['Pick colour', 'picker', 'Click to copy a colour from the picture.'],
-  clone: ['Clone stamp', 'clone', 'Option-click (Alt-click) the spot to copy from, then paint.'],
-  smudge: ['Smudge', 'smudge', 'Drag to smear pixels.'],
-  local: ['Blur and tone', 'blur', 'Brush over an area to blur, sharpen, lighten or darken it.'],
-  liquify: ['Liquify', 'liquify', 'Push, bulge, pinch or twirl. Restore undoes it where you brush.'],
-  warp: ['Warp', 'warp', 'Drag the points to bend the picture.'],
-  adjust: ['Colour', 'tone', 'Change colour and light for the picture or the selection.'],
-  lowres: ['Low-res', 'guides', 'Ruin the quality of this picture on purpose.'],
-} as const satisfies Record<string, readonly [string, IconName, string]>;
+  move: ['Move', 'move', 'Drag to move the selection, or the whole picture.', 'V'],
+  rect: ['Box select', 'rect', 'Drag a box. Hold Shift to add, Option (Alt) to subtract.', 'M'],
+  ellipse: ['Oval select', 'ellipse', 'Drag an oval. Hold Shift to add, Option (Alt) to subtract.', 'O'],
+  lasso: ['Lasso cut-out', 'lasso', 'Draw around what you want, or click point by point and finish on the first one. Then choose Cut out.', 'L'],
+  wand: ['Magic wand', 'wand', 'Click an area to select everything of a similar colour.', 'W'],
+  brush: ['Brush', 'brush', 'Paint.', 'B'],
+  fur: ['Fur brush', 'fur', 'Stroke in the direction the hair should lie.', 'F'],
+  eraser: ['Eraser', 'eraser', 'Rub out to transparent.', 'E'],
+  fill: ['Fill', 'fill', 'Click to pour colour into an area.', 'G'],
+  gradient: ['Gradient', 'gradient', 'Drag from where the colour starts to where it fades out.', 'Shift+G'],
+  shape: ['Shape', 'shape', 'Drag to draw a box, oval or line.', 'U'],
+  picker: ['Pick colour', 'picker', 'Click to copy a colour from the picture.', 'I'],
+  clone: ['Clone stamp', 'clone', 'Option-click (Alt-click) the spot to copy from, then paint.', 'S'],
+  smudge: ['Smudge', 'smudge', 'Drag to smear pixels.', 'D'],
+  local: ['Blur and tone', 'blur', 'Brush over an area to blur, sharpen, lighten or darken it.', 'J'],
+  liquify: ['Liquify', 'liquify', 'Push, bulge, pinch or twirl. Restore undoes it where you brush.', 'Y'],
+  warp: ['Warp', 'warp', 'Drag the points to bend the picture.', 'Q'],
+  adjust: ['Colour', 'tone', 'Change colour and light for the picture or the selection.', 'C'],
+  lowres: ['Low-res', 'guides', 'Ruin the quality of this picture on purpose.', 'P'],
+} as const satisfies Record<string, readonly [name: string, icon: IconName, tip: string, key: string]>;
 export type RetouchTool = keyof typeof TOOLS;
 const GROUPS: [string, RetouchTool[]][] = [['Select and cut out', ['move', 'lasso', 'rect', 'ellipse', 'wand']], ['Paint', ['brush', 'fur', 'eraser', 'fill', 'gradient', 'shape', 'picker']], ['Repair', ['clone', 'smudge', 'local']], ['Reshape', ['liquify', 'warp']], ['Look', ['adjust', 'lowres']]];
-const KEYS: Record<string, RetouchTool> = { v: 'move', l: 'lasso', m: 'rect', o: 'ellipse', w: 'wand', b: 'brush', f: 'fur', e: 'eraser', g: 'fill', u: 'shape', i: 'picker', s: 'clone', r: 'smudge', y: 'liquify', t: 'warp' };
 const brushy = (t: RetouchTool) => ['brush', 'fur', 'eraser', 'clone', 'smudge', 'local', 'liquify'].includes(t);
 const NO_TONE: Tone = { brightness: 0, contrast: 0, saturation: 0, hue: 0, warmth: 0 };
 const LOW: Crunch = { detail: 0.3, jpeg: 0.4, fry: 0, colors: 0, noise: 0, smooth: true };
@@ -63,7 +63,7 @@ class Doc {
 
 export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: RetouchTool; onClose: () => void }) {
   const list = useMemo(() => choices(sel), [sel]), [which, setWhich] = useState<number>(() => (list[0].key.kind === 'drawing' && first !== 'brush' && first !== 'fur' && first !== 'shape' ? 1 : 0)), [subject, setSubject] = useState<Subject | null>(null);
-  const [tool, setTool] = useState<RetouchTool>(first), [o, setO] = useState<Options>({ size: 60, hard: 0.6, opacity: 1, color: '#f4799a', lock: false, matchFur: true, strength: 0.6, liquify: 'push', local: 'blur', tolerance: 18, connected: true, how: 'new', grid: 3, shape: 'box', solid: true, line: 12 }), [tone, setTone] = useState<Tone>(NO_TONE), [low, setLow] = useState<Crunch>(LOW), [soft, setSoft] = useState(0), [, tick] = useState(0), [busy, setBusy] = useState(false);
+  const [tool, setTool] = useState<RetouchTool>(first), [o, setO] = useState<Options>({ size: 60, hard: 0.6, opacity: 1, color: '#f4799a', lock: false, matchFur: true, strength: 0.6, liquify: 'push', local: 'blur', tolerance: 18, connected: true, how: 'new', grid: 3, shape: 'box', solid: true, line: 12 }), [tone, setTone] = useState<Tone>(NO_TONE), [low, setLow] = useState<Crunch>(LOW), [soft, setSoft] = useState(0), [, tick] = useState(0), [busy, setBusy] = useState(false), [help, setHelp] = useState(false);
   const note = useEditor((s) => s.note), doc = useRef<Doc | null>(null), wrap = useRef<HTMLDivElement>(null), view = useRef<HTMLCanvasElement>(null), root = useRef<HTMLDialogElement>(null), cam = useRef({ z: 1, x: 0, y: 0 }), dirty = useRef(true), hover = useRef<Pt | null>(null), act = useRef<{ last: Pt; start: Pt; shift: boolean; alt: boolean; pan?: { x: number; y: number }; grab?: number; before?: Shot } | null>(null), space = useRef(false), live = useRef({ tool, o }); live.current = { tool, o };
   const opt = <K extends keyof Options>(k: K, v: Options[K]) => setO((s) => ({ ...s, [k]: v })), redraw = useCallback((ui = false) => { dirty.current = true; if (ui) tick((n) => n + 1); }, []);
 
@@ -75,7 +75,7 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
   }, []);
   const choose = useCallback((t: RetouchTool) => { const d = doc.current; d?.settle(); setTool(t); setTone(NO_TONE); setLow(LOW); if (d && t === 'warp') openMesh(live.current.o.grid); redraw(true); }, [openMesh, redraw]);
 
-  useEffect(() => { root.current!.showModal(); }, []);
+  useEffect(() => { root.current!.showModal(); root.current!.focus(); }, []); // not the first menu, which would swallow the tool keys
   useEffect(() => { let on = true; setSubject(null); doc.current = null; guard(load(list[which].key as SubjectKey, sel).then((s) => { if (!on) return; doc.current = new Doc(copyOf(s.canvas)); setSubject(s); fit(); if (live.current.tool === 'warp') { openMesh(live.current.o.grid); redraw(); } })); return () => { on = false; }; }, [which, list, sel, fit, openMesh, redraw]);
 
   // ---------- strokes ----------
@@ -138,8 +138,8 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
   function up() {
     const d = doc.current, a = act.current; act.current = null; if (!d || !a || a.pan) return;
     if (tool === 'lasso') {
-      const [f, l] = [d.path[0], d.path.at(-1)!], near = hypot(l[0] - f[0], l[1] - f[1]) * cam.current.z < 12, still = hypot(a.last[0] - a.start[0], a.last[1] - a.start[1]) * cam.current.z < 4;
-      if (d.open ? !(near && d.path.length > 3) : still && d.path.length < 6) { d.open = true; redraw(true); return; } loop(a); return;
+      const [f, l] = [d.path[0], d.path.at(-1)!], near = hypot(l[0] - f[0], l[1] - f[1]) * cam.current.z < 12, still = !d.path.some((p) => hypot(p[0] - a.start[0], p[1] - a.start[1]) * cam.current.z >= 4);
+      if (d.open ? !(near && d.path.length > 3) : still) { d.open = true; redraw(true); return; } loop(a); return;
     }
     if (['rect', 'ellipse'].includes(tool)) { const small = hypot(a.last[0] - a.start[0], a.last[1] - a.start[1]) < 3 && d.path.length < 4; if (small && !d.sel) return; d.mark(); act.current = a; d.select(small ? null : combine(d.sel, picked(d, a.start, a.last, tool as 'rect'), how())); act.current = null; d.path = []; }
     else if (a.before) { d.mark(a.before); if (tool === 'move' && d.sel) { const dx = round(a.last[0] - a.start[0]), dy = round(a.last[1] - a.start[1]), m = new Uint8Array(d.sel.length); for (let k = 0; k < m.length; k++) if (d.sel[k]) { const x = (k % d.w) + dx, y = floor(k / d.w) + dy; if (x >= 0 && y >= 0 && x < d.w && y < d.h) m[y * d.w + x] = d.sel[k]; } d.select(m); d.fresh = false; } }
@@ -191,13 +191,7 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
   }, [fit]);
 
   const undo = () => { const d = doc.current; if (d) { d.step(d.past, d.future); d.base = null; setTone(NO_TONE); setLow(LOW); if (tool === 'warp') openMesh(o.grid); redraw(true); } }, redo = () => { const d = doc.current; if (d) { d.step(d.future, d.past); d.base = null; if (tool === 'warp') openMesh(o.grid); redraw(true); } };
-  function keys(e: React.KeyboardEvent) {
-    const typing = (e.target as HTMLElement).matches('input:not([type=range]):not([type=checkbox]):not([type=radio]),textarea,select'); e.stopPropagation();
-    if (e.code === 'Space' && !(e.target as HTMLElement).closest('button,input')) { space.current = true; e.preventDefault(); return; } if (typing) return; const k = e.key.toLowerCase();
-    if (k === 'enter' && !(e.target as HTMLElement).closest('button') && (doc.current?.open || doc.current?.sel)) { e.preventDefault(); if (doc.current.open) loop(); else cut('keep'); return; }
-    if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); (e.shiftKey ? redo : undo)(); } else if ((e.metaKey || e.ctrlKey) && k === 'a') { e.preventDefault(); act1((d) => new Uint8Array(d.w * d.h).fill(255)); } else if ((e.metaKey || e.ctrlKey) && k === 'd') { e.preventDefault(); act1(() => null); } else if (e.metaKey || e.ctrlKey) return;
-    else if (k === '[' || k === ']') opt('size', max(2, min(600, round(o.size * (k === ']' ? 1.2 : 1 / 1.2))))); else if ((k === 'delete' || k === 'backspace') && doc.current?.sel) cut('erase'); else if (KEYS[k]) choose(KEYS[k]);
-  }
+  const zoom = (k: number) => { const e = wrap.current!, c = cam.current, z = min(16, max(0.05, c.z * k)), q = z / c.z, mx = e.clientWidth / 2, my = e.clientHeight / 2; cam.current = { z, x: mx - (mx - c.x) * q, y: my - (my - c.y) * q }; dirty.current = true; };
   /** Changes the selection itself. */
   const act1 = (f: (d: Doc) => Mask | null) => { const d = doc.current; if (!d) return; d.mark(); d.select(f(d)); if (tool === 'warp') openMesh(o.grid); redraw(true); };
   const cut = (what: 'keep' | 'erase' | 'lift' | 'copy') => {
@@ -206,22 +200,37 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
     d.mark(); d.settle(); if (what === 'keep') write(d.img, piece); else { const rest = read(d.img); applyMask(rest, m, true); write(d.img, rest); } d.select(null); redraw(true);
   };
   async function save() {
-    const d = doc.current; if (!d || !subject) return; if (d.open) loop(); const cutting = pending(d); if (cutting) cut('keep'); setBusy(true);
+    const d = doc.current; if (!d || !subject || busy) return; if (d.open) loop(); const cutting = pending(d); if (cutting) cut('keep'); setBusy(true);
     try { const b = bounds(alphaMask(read(d.img)), d.w); if (!b) throw new Error('The picture is empty, so there is nothing to save.'); const c = new OffscreenCanvas(b[2], b[3]); ctxOf(c).drawImage(d.img, -b[0], -b[1]); await subject.save(c, subject.px - b[0], subject.py - b[1]); say(cutting ? 'Saved the cut-out' : `Saved ${subject.name.toLowerCase()}`); onClose(); } catch (e) { say(e instanceof Error ? e.message : 'That didn’t save', true); setBusy(false); }
   }
   /** Something is selected with a cut-out tool and nothing has been done with it, so saving means cutting it out. */
   const pending = (d: Doc | null) => !!d && (d.fresh || d.open) && ['rect', 'ellipse', 'lasso', 'wand'].includes(tool);
+  const rub = () => { const d = doc.current; if (d?.open) { d.path.pop(); d.open = d.path.length > 0; redraw(true); } else cut('erase'); };
+  const keys: Group[] = [
+    ['Tools', (Object.keys(TOOLS) as RetouchTool[]).map((t) => [TOOLS[t][3], TOOLS[t][0], () => choose(t)])],
+    ['Selecting', [['Enter', 'Close the shape, then cut it out', () => { if (doc.current?.open) loop(); else cut('keep'); }], ['Delete Backspace', 'Erase the selection, or take back a point', rub], ['Mod+A', 'Select all', () => act1((d) => new Uint8Array(d.w * d.h).fill(255))], ['Mod+D', 'Deselect', () => act1(() => null)], ['Mod+Shift+I', 'Swap selected and unselected', () => { if (doc.current?.sel) act1((d) => invert(d.sel!)); }], ['', 'Add to the selection', undefined, 'Hold Shift'], ['', 'Take away from the selection', undefined, 'Hold Option (Alt)']]],
+    ['Brush and view', [[']', 'Bigger brush', () => opt('size', min(600, ceil(o.size * 1.2)))], ['[', 'Smaller brush', () => opt('size', max(2, floor(o.size / 1.2)))], ['+ =', 'Zoom in', () => zoom(1.25)], ['-', 'Zoom out', () => zoom(1 / 1.25)], ['0', 'Fit to window', fit], ['', 'Move around', undefined, 'Hold Space and drag']]],
+    ['Finishing', [['Mod+Z', 'Undo', undo], ['Mod+Shift+Z Mod+Y', 'Redo', redo], ['Mod+Enter Mod+S', 'Save to meme', () => void save()], ['Escape', 'Deselect, then close', () => { if (doc.current?.sel && !doc.current.open) act1(() => null); else leave(); }], ['?', 'This list', () => setHelp(true)]]],
+  ];
+  const table = useRef(keys); table.current = keys;
+  useEffect(() => { // on the window, because clicking the picture leaves nothing in this dialog focused
+    const key = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog.dialog[open]')) return; if (e.code === 'Space' && !(e.target as HTMLElement).closest('button,input,select,textarea')) { space.current = e.type === 'keydown'; e.preventDefault(); return; }
+      if (e.type === 'keydown') press(e, table.current);
+    };
+    addEventListener('keydown', key); addEventListener('keyup', key); return () => { removeEventListener('keydown', key); removeEventListener('keyup', key); };
+  }, []);
   const leave = () => { if (doc.current?.open) { doc.current.path = []; doc.current.open = false; redraw(true); return; } if (!doc.current?.past.length || confirm('Close without saving your retouching?')) onClose(); };
   const d = doc.current, has = !!d?.sel, picks = ['rect', 'ellipse', 'lasso', 'wand', 'move'].includes(tool), T = TOOLS[tool], tn = (k: keyof Tone, label: string, r = 100) => <Slider key={k} label={label} value={tone[k]} min={-r} max={r} step={1} neutral={0} show={k === 'hue' ? degrees : pixels} onChange={(v) => setToneTo(k, v)} />, lw = (k: 'jpeg' | 'fry' | 'noise' | 'colors', label: string) => <Slider key={k} label={label} value={low[k]} min={0} max={1} neutral={0} onChange={(v) => setLowTo({ [k]: v })} />;
 
   return (
-    <dialog ref={root} className="studio" aria-label="Retouch" onCancel={(e) => { e.preventDefault(); if (e.target === root.current) leave(); }} onKeyDown={keys} onKeyUp={(e) => { if (e.code === 'Space') space.current = false; }}>
+    <dialog ref={root} tabIndex={-1} className="studio" aria-label="Retouch" onCancel={(e) => { e.preventDefault(); if (e.target === root.current) leave(); }}>
       <header className="studio-top"><h2>Retouch</h2>
         <label className="field inline"><span>Editing</span><select value={which} onChange={(e) => { if (!doc.current?.past.length || confirm('Switch without saving your changes to this one?')) setWhich(+e.target.value); }}>{list.map((c, i) => <option key={i} value={i}>{c.name}</option>)}</select></label>
         {subject?.tip && <p>{subject.tip}</p>}<span className="gap" />
-        <IconButton icon="undo" label="Undo" disabled={!d?.past.length} onClick={undo} /><IconButton icon="redo" label="Redo" disabled={!d?.future.length} onClick={redo} /><IconButton icon="fit" label="Fit to window" onClick={fit} />
-        <button type="button" onClick={leave}>Cancel</button><button type="button" className="primary" disabled={!subject || busy} onClick={() => void save()}>{busy ? 'Saving' : pending(d) ? 'Save cut-out' : 'Save to meme'}</button></header>
-      <nav className="studio-tools" aria-label="Tools">{GROUPS.map(([name, ts]) => <div key={name} role="group" aria-label={name}><h3>{name}</h3>{ts.map((t) => <button key={t} type="button" aria-pressed={t === tool} onClick={() => choose(t)}><Icon name={TOOLS[t][1]} />{TOOLS[t][0]}</button>)}</div>)}</nav>
+        <IconButton icon="undo" label="Undo" keys="Mod+Z" disabled={!d?.past.length} onClick={undo} /><IconButton icon="redo" label="Redo" keys="Mod+Shift+Z" disabled={!d?.future.length} onClick={redo} /><IconButton icon="fit" label="Fit to window" keys="0" onClick={fit} /><IconButton icon="keyboard" label="Keyboard shortcuts" keys="?" onClick={() => setHelp(true)} />
+        <button type="button" onClick={leave}>Cancel</button><button type="button" className="primary" disabled={!subject || busy} title={withKey('Save', 'Mod+Enter')} onClick={() => void save()}>{busy ? 'Saving' : pending(d) ? 'Save cut-out' : 'Save to meme'}</button></header>
+      <nav className="studio-tools" aria-label="Tools">{GROUPS.map(([name, ts]) => <div key={name} role="group" aria-label={name}><h3>{name}</h3>{ts.map((t) => <button key={t} type="button" aria-pressed={t === tool} onClick={() => choose(t)}><Icon name={TOOLS[t][1]} />{TOOLS[t][0]}<kbd>{show(TOOLS[t][3])}</kbd></button>)}</div>)}</nav>
       <div ref={wrap} className={`studio-view${brushy(tool) ? ' brushy' : ''}`} onPointerDown={down} onPointerMove={moveOn} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { hover.current = null; dirty.current = true; }}><canvas ref={view} />{!subject && <p className="empty">Opening the picture</p>}
         {picks && (has || d?.open) && <div className="cut-bar" onPointerDown={(e) => e.stopPropagation()}>{d?.open ? <button type="button" className="primary" onClick={() => loop()}>Close the shape</button> : <><button type="button" className="primary" onClick={() => cut('keep')}>Cut out</button><button type="button" onClick={() => cut('erase')}>Erase</button><button type="button" onClick={() => cut('lift')}>Move to its own layer</button><button type="button" onClick={() => act1(() => null)}>Deselect</button></>}</div>}</div>
       <aside className="studio-options">
@@ -252,6 +261,7 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
         </section>
       </aside>
       {note && <p className={`toast${note.bad ? ' bad' : ''}`} role="status">{note.text}</p>}
+      {help && <Shortcuts groups={keys} onClose={() => setHelp(false)} />}
     </dialog>
   );
 }
