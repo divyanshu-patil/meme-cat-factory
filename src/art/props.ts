@@ -1,0 +1,153 @@
+// Original props, hats and clothes. Wearables are sculpted on the cat's own body so they fit from every view.
+import { type CatSpec, type Slot, HEAD_Y, armSdf, partShape, skull, torsoSdf } from './cats.ts';
+import { type Colour, type Shape, type Vec, box, clamp, cone, cyl, ell, mix, mixc, noise, smax, smin, step } from './sdf.ts';
+const { abs, atan2, cos, floor, hypot, max, min, sin, sqrt } = Math;
+
+/** part: just above the body part it sits on. neck: over the arms, under the chin. top: in front of the whole cat. */
+export type Layer = 'back' | 'part' | 'neck' | 'top';
+export interface PropSpec {
+  id: string; name: string; tags: string; group: 'wear' | 'hold' | 'scene';
+  color?: string; layer?: Layer;
+  /** body part it attaches to, and where on that part */
+  on?: Slot; at?: [number, number]; yaw?: number;
+  /** wearables: one piece per covered body part */
+  covers?: Slot[]; fit?: (cat: CatSpec, slot: Slot, c: Colour) => Shape;
+  shape?: (c: Colour) => Shape;
+  /** where typed text goes, in prop units: x, y, max width, max height */
+  label?: [number, number, number, number];
+}
+
+export const hex = (h: string): Colour => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as Vec;
+const shade = (c: Colour, m: number): Colour => [clamp(c[0] * m, 0, 255), clamp(c[1] * m, 0, 255), clamp(c[2] * m, 0, 255), c[3]];
+const len = (c: Colour, l: number): Colour => [c[0], c[1], c[2], l];
+const CREAM: Colour = [252, 244, 230], INK: Colour = [48, 44, 56];
+/** tip a shape so its top faces the camera a little */
+const look = (a: number, s: Shape): Shape => {
+  const c = cos(a), n = sin(a);
+  return { ...s, sdf: (x, y, z) => s.sdf(x, y * c - z * n, y * n + z * c), col: (x, y, z, nx, ny, nz) => s.col(x, y * c - z * n, y * n + z * c, nx, ny * c - nz * n, ny * n + nz * c) };
+};
+const paw = (x: number, y: number) => min(hypot(x, (y - 8) * 1.2) - 15, ...[[-20, -8], [-8, -20], [8, -20], [20, -8]].map(([a, b]) => hypot(x - a, (y - b) * 0.85) - 6.5));
+const rib = (x: number, z: number, n: number) => 0.88 + 0.12 * sin(atan2(x, z) * n);
+const wool = (x: number, y: number, z: number) => 0.9 + 0.1 * sin(atan2(x, z) * 90 + abs(((y / 9) % 2) - 1) * 3) * sin(y * 0.7);
+const down = (x: number, _y: number, z: number): Vec => [x * 0.3, 100, z * 0.3];
+
+const onHead = (cat: CatSpec, s: Omit<Shape, 'box' | 'zr'>): Shape => {
+  const head = partShape(cat, 'head').sdf;
+  return { box: [-345, HEAD_Y - 440, 345, HEAD_Y + 236], zr: 340, hide: head, ...s,
+    sdf: (x, y, z) => s.sdf(x, y - HEAD_Y, z), col: (x, y, z, a, b, c) => s.col(x, y - HEAD_Y, z, a, b, c) };
+};
+const onTorso = (cat: CatSpec, s: Omit<Shape, 'box' | 'zr'> & Partial<Shape>): Shape => ({ box: [-290 * cat.belly, -225, 290 * cat.belly, 270], zr: 290, ...s });
+const chestZ = (cat: CatSpec, y: number) => { let z = 260; while (z > 0) { const d = torsoSdf(cat, 0, y, z); if (d < 0.5) break; z -= d; } return z; };
+
+const specs = (lens: Colour) => (cat: CatSpec, _s: Slot, c: Colour): Shape => {
+  const w = cat.headW, E = 100 * w, Z = 208;
+  const glass = (x: number, y: number, z: number) => max(hypot(abs(x) - E, y - 14) - 63, abs(z - Z) - 2);
+  return onHead(cat, { gloss: 0.8, shine: 60, sdf: (x, y, z) => {
+    const X = abs(x), rim = hypot(hypot(X - E, y - 14) - 64, z - Z) - 6.5;
+    return min(rim, glass(x, y, z), cone(x, y, z, -E + 62, 4, Z, E - 62, 4, Z, 6), cone(X, y, z, E + 63, 4, Z - 2, 262 * w, -6, 70, 5.5));
+  }, col: (x, y, z) => (glass(x, y, z) < 1 && hypot(abs(x) - E, y - 14) < 58 ? lens : len(c, 1)) });
+};
+
+const knitTop = (cat: CatSpec, slot: Slot, paint: (x: number, y: number, z: number) => Colour, neck: number): Shape => {
+  if (slot !== 'torso') {
+    const s = slot === 'armL' ? -1 : 1;
+    return { ...partShape(cat, slot), fur: 5, dense: 0.3, flow: down,
+      sdf: (x, y, z) => { const d = armSdf(s, x, y, z); return smin(max(d - 9, y - 100), smax(d - 15, abs(y - 92) - 15, 12), 8); },
+      col: (x, y, z) => len(abs(y - 92) < 15 ? shade(paint(x, 0, z), 0.86 * rib(x, z, 22)) : shade(paint(x, y - 40, z), wool(x, y, z)), 0.8) };
+  }
+  return onTorso(cat, { fur: 5, dense: 0.3, flow: down,
+    sdf: (x, y, z) => { const d = torsoSdf(cat, x, y, z); return smin(smin(max(d - 10, y - 128, -y - 160), smax(d - 16, abs(y - 120) - 17, 14), 8), smax(d - neck - 3, abs(y + 86) - 20, 26), 14); },
+    col: (x, y, z) => len(abs(y - 120) < 17 || abs(y + 88) < 18 ? shade(paint(x, 0, z), 0.86 * rib(x, z, 46)) : shade(paint(x, y, z), wool(x, y, z)), 0.8) });
+};
+
+export const PROPS: PropSpec[] = [
+  // ---- head
+  { id: 'glasses', name: 'Round glasses', tags: 'specs nerd reading', group: 'wear', on: 'head', color: '#2f2a35', covers: ['head'], fit: specs([235, 245, 255, 0.16]) },
+  { id: 'shades', name: 'Sunglasses', tags: 'cool dark glasses', group: 'wear', on: 'head', color: '#1d1a22', covers: ['head'], fit: specs([26, 24, 34, 0.93]) },
+  { id: 'partyhat', name: 'Party hat', tags: 'birthday cone', group: 'wear', on: 'head', color: '#ef5f86', covers: ['head'], fit: (cat, _s, c) => onHead(cat, {
+    fur: 24, dense: 0.2, flow: (x, y, z) => [x, y + 372, z],
+    sdf: (x, y, z) => min(cyl(x, y, z, -272, 96, 4, 78, 3), hypot(x, y + 374, z) - 20),
+    col: (x, y, z) => (y < -354 ? [255, 214, 92, 1] : len(sin(atan2(x, z) * 2 + y * 0.075) > 0.1 ? c : CREAM, 0)) }) },
+  { id: 'tophat', name: 'Top hat', tags: 'fancy gentleman', group: 'wear', on: 'head', color: '#8d2b45', covers: ['head'], fit: (cat, _s, c) => onHead(cat, {
+    gloss: 0.25, shine: 18, sdf: (x, y, z) => min(cyl(x, y, z, -190, 6, 122, 122, 5), cyl(x, y, z, -272, 84, 92, 80, 8)),
+    col: (_x, y) => (y > -228 && y < -198 ? c : INK) }) },
+  { id: 'crown', name: 'Crown', tags: 'king queen royal gold', group: 'wear', on: 'head', color: '#f4bd3a', covers: ['head'], fit: (cat, _s, c) => onHead(cat, {
+    gloss: 0.9, shine: 30, sdf: (x, y, z) => { const a = (atan2(x, z) / Math.PI) * 4 + 0.5, t = abs(a - floor(a) - 0.5) * 2; return max(abs(hypot(x, z) - 90) - 6, y + 182, -(y + 206 + (1 - t) * 66)) * 0.62; },
+    col: (x, y, z) => { const a = (atan2(x, z) / Math.PI) * 4 + 0.5, t = a - floor(a) - 0.5; return hypot(t * 70, y + 206) < 10 ? [226, 60, 92] : c; } }) },
+  { id: 'beanie', name: 'Beanie', tags: 'hat winter knit wool', group: 'wear', on: 'head', color: '#3f8f8b', covers: ['head'], fit: (cat, _s, c) => onHead(cat, {
+    fur: 24, dense: 0.26, flow: (x, y, z) => (y < -212 ? [x, y + 240, z] : [x * 0.3, 60, z * 0.3]),
+    sdf: (x, y, z) => { const d = skull(cat, x, y, z); return min(smin(max(d - 15, y + 92), smax(d - 26, abs(y + 104) - 22, 24), 8), hypot(x, y + 240, z) - 30); },
+    col: (x, y, z) => (y < -216 ? len(CREAM, 1) : len(shade(c, abs(y + 104) < 22 ? 0.9 * rib(x, z, 60) : rib(x, z, 34)), 0.17)) }) },
+  { id: 'headphones', name: 'Headphones', tags: 'music dj gamer', group: 'wear', on: 'head', color: '#ef5f86', covers: ['head'], fit: (cat, _s, c) => { const w = cat.headW; return onHead(cat, {
+    gloss: 0.6, sdf: (x, y, z) => { const X = abs(x); return min(max(hypot(ell(x, y, 0, 0, 0, 0, 266 * w, 214, 900), (z - 40) * 0.55) - 9, y - 10), ell(X, y, z, 272 * w, 22, 34, 30, 68, 62), ell(X, y, z, 252 * w, 22, 34, 22, 76, 70)); },
+    col: (x, y, z) => (y > -50 && abs(x) > 240 * w ? (ell(abs(x), y, z, 272 * w, 22, 34, 30, 68, 62) < 1.5 ? c : INK) : [236, 234, 240]) }); } },
+  { id: 'daisy', name: 'Ear flower', tags: 'daisy spring cute', group: 'wear', on: 'head', color: '#ffffff', covers: ['head'], fit: (cat, _s, c) => { const X = 168 * cat.headW, Y = -122, Z = 112; return onHead(cat, {
+    hide: undefined, gloss: 0.15, sdf: (x, y, z) => { let d = ell(x, y, z, X, Y, Z + 12, 17, 17, 12); for (let i = 0; i < 7; i++) { const a = i * 0.898; d = min(d, ell(x, y, z, X + cos(a) * 33, Y + sin(a) * 33, Z, 19, 19, 7)); } return d; },
+    col: (x, y) => (hypot(x - X, y - Y) < 17 ? [250, 190, 50] : c) }); } },
+  // ---- body
+  { id: 'sweater', name: 'Striped sweater', tags: 'jumper knit clothes outfit', group: 'wear', on: 'torso', color: '#d9524e', covers: ['torso', 'armL', 'armR'], fit: (cat, s, c) => knitTop(cat, s, (_x, y) => (sin(y * 0.105) > 0 ? c : CREAM), 19) },
+  { id: 'hoodie', name: 'Hoodie', tags: 'sweatshirt clothes outfit', group: 'wear', on: 'torso', color: '#7d86d6', covers: ['torso', 'armL', 'armR'], fit: (cat, s, c) => knitTop(cat, s, (x, y, z) => {
+    if (s !== 'torso' || z < 0) return c;
+    if (abs(abs(x) - 24) < 4.5 && y > -78 && y < -14 + (x > 0 ? 9 : 0)) return CREAM;
+    const p = max(abs(x) - 84 + max(0, 44 - y) * 0.8, abs(y - 56) - 36); return abs(p) < 3 ? shade(c, 0.68) : c;
+  }, 31) },
+  { id: 'scarf', name: 'Scarf', tags: 'winter wool clothes', group: 'wear', on: 'torso', layer: 'neck', color: '#e0a02f', covers: ['torso'], fit: (cat, _s, c) => onTorso(cat, {
+    fur: 7, dense: 0.28, flow: down, sdf: (x, y, z) => { const d = torsoSdf(cat, x, y, z); return smin(smax(d - 34, abs(y + 80 - x * 0.05) - 28, 36), z < 0 ? 999 : max(smax(d - 24, abs(x - 62) - 32, 18), y - 78, -y - 90), 12); },
+    col: (x, y, z) => len(shade(y > 58 ? CREAM : sin((y > -54 ? y : x * 0.8) * 0.13) > 0.55 ? CREAM : c, wool(x, y, z)), y > 62 ? 1.4 : 0.9) }) },
+  { id: 'bowtie', name: 'Bow tie', tags: 'fancy formal clothes', group: 'wear', on: 'torso', layer: 'neck', color: '#d33f5c', covers: ['torso'], fit: (cat, _s, c) => { const Y = -70, Z = chestZ(cat, Y) + 12; return onTorso(cat, {
+    hide: (x, y, z) => torsoSdf(cat, x, y, z), gloss: 0.3, shine: 16, sdf: (x, y, z) => min(cone(abs(x), y, (z - Z) / 0.5, 12, Y, 0, 56, Y, 0, 9, 32) * 0.55, ell(x, y, z, 0, Y, Z + 6, 16, 17, 14)),
+    col: (x, y) => (abs(x) > 17 && hypot(((x + 200) % 22) - 11, ((y + 200) % 22) - 11) < 4 ? CREAM : c) }); } },
+  { id: 'tie', name: 'Necktie', tags: 'office work formal clothes', group: 'wear', on: 'torso', layer: 'neck', color: '#3b5fae', covers: ['torso'], fit: (cat, _s, c) => { const Z = chestZ(cat, -76) + 6; return onTorso(cat, {
+    gloss: 0.2, shine: 14, sdf: (x, y, z) => min(ell(x, y, z, 0, -76, Z, 20, 16, 14), z < 0 ? 999 : max(torsoSdf(cat, x, y, z) - 9, abs(x) - mix(11, 30, clamp((y + 70) / 120)), abs(x) + y - 88, -y - 74) * 0.9),
+    col: (x, y) => (sin((x + y) * 0.2) > 0.62 && y > -62 ? CREAM : c) }); } },
+  { id: 'apron', name: 'Apron', tags: 'cooking chef kitchen clothes', group: 'wear', on: 'torso', color: '#5aa27a', covers: ['torso'], fit: (cat, _s, c) => onTorso(cat, {
+    gloss: 0.05, sdf: (x, y, z) => { const d = torsoSdf(cat, x, y, z) - 21; return z < -10 ? 999 : max(d, abs(x) - (y < 6 ? 74 : 74 + min(56, (y - 6) * 3)), y - 158, -y - 74); },
+    col: (x, y) => { const p = max(abs(x) - 54, abs(y - 62) - 34); if (abs(p) < 2.5) return CREAM; return (floor((x + 500) / 17) + floor((y + 500) / 17)) % 2 ? mixc(c, CREAM, 0.2) : c; } }) },
+  { id: 'cape', name: 'Cape', tags: 'hero super clothes', group: 'wear', on: 'torso', color: '#c93348', covers: ['torso'], fit: (cat, _s, c) => { const b = cat.belly; return onTorso(cat, {
+    hide: (x, y, z) => torsoSdf(cat, x, y, z) - 6, gloss: 0.12, shine: 10,
+    sdf: (x, y, z) => { const t = clamp((y + 110) / 330), a = atan2(x, -z - 10); return max(abs(hypot(x, (z + 10) * 1.05) - mix(118, 246, t ** 0.8) * b - sin(a * 11) * 9 * t) - 5, z + 14 - t * 20, y - 214, -y - 112) * 0.72; },
+    col: () => c }); } },
+  { id: 'blanket', name: 'Blanket wrap', tags: 'cozy burrito sleep warm', group: 'wear', on: 'torso', layer: 'neck', color: '#8fb4e3', covers: ['torso'], fit: (cat, _s, c) => { const b = cat.belly; return onTorso(cat, {
+    fur: 8, dense: 0.3, flow: down, box: [-290 * b, -200, 290 * b, 300], zr: 300,
+    sdf: (x, y, z) => { const fold = x * 0.75 + (y - 40) + 40; return max(ell(x, y, z, 0, 74, 18, 232 * b, 212, 205) - (z > 0 ? step(-8, 8, fold) * 13 : 0) - sin(x * 0.045 + y * 0.03) * 3, -y - 98 - abs(x) * 0.12) * 0.85; },
+    col: (x, y, z) => { const u = ((x + y * 0.4 + 900) % 74) - 37, v = ((y - x * 0.4 + 900) % 74) - 37; return len(shade(hypot(u, v) < 13 ? CREAM : c, wool(x, y, z)), 0.9); } }); } },
+  // ---- hold
+  { id: 'mug', name: 'Mug', tags: 'coffee tea drink cup', group: 'hold', on: 'armR', at: [-26, 116], color: '#f3f0ea', yaw: 0.35, shape: (c) => look(0.36, {
+    box: [-75, -90, 95, 90], zr: 120, gloss: 0.8, shine: 50,
+    sdf: (x, y, z) => { const wall = max(cyl(x, y, z, 0, 54, 50, 46, 7), -cyl(x, y, z, -14, 54, 43, 40, 3)); return min(wall, cyl(x, y, z, 6, 40, 44), max(hypot(hypot(x - 52, (y - 2) * 0.86) - 25, z) - 8, 47 - hypot(x, z))); },
+    col: (x, y, z) => (hypot(x, z) < 43 && y < -20 ? [104, 62, 38] : z > 0 && paw(x + 2, y - 4) < 0 ? [239, 120, 146] : c) }) },
+  { id: 'phone', name: 'Phone', tags: 'selfie scrolling mobile', group: 'hold', on: 'armR', at: [-14, 104], color: '#2f3342', yaw: -0.3, shape: (c) => ({
+    box: [-70, -125, 70, 65], zr: 80, gloss: 0.7, shine: 30, sdf: (x, y, z) => min(box(x, y, z, 0, -30, 0, 46, 88, 7, 6), box(x, y, z, -22, -90, 8, 17, 19, 4, 4)),
+    col: (x, y, z) => (z > 9 ? (min(hypot(x + 29, y + 98), hypot(x + 15, y + 82)) < 7 ? [16, 16, 24] : shade(c, 1.2)) : paw(x, y + 24) < 0 ? shade(c, 1.7) : c) }) },
+  { id: 'laptop', name: 'Laptop', tags: 'computer work office typing', group: 'hold', on: 'torso', layer: 'top', at: [0, 196], color: '#c4c8d2', shape: (c) => look(0.22, {
+    box: [-185, -205, 185, 45], zr: 200, gloss: 0.35, shine: 22, sdf: (x, y, z) => min(box(x, y * 0.97 - z * 0.24, z * 0.97 + y * 0.24, 0, -98, 0, 164, 98, 6, 6), box(x, y, z, 0, 8, -78, 164, 7, 90, 6)),
+    col: (x, y) => (paw(x / 1.5, (y + 98) / 1.5) < 0 ? [255, 255, 255] : c) }) },
+  { id: 'sign', name: 'Little sign', tags: 'protest board text message', group: 'hold', on: 'armR', at: [0, 130], color: '#fffaf0', label: [0, -152, 236, 130], shape: (c) => ({
+    box: [-150, -250, 150, 90], zr: 60, gloss: 0.08, sdf: (x, y, z) => min(box(x, y, z, 0, -152, 8, 138, 84, 7, 5), cone(x, y, z, 0, -90, -4, 0, 72, -4, 9)),
+    col: (x, y, z) => (z > 1 && y < -66 ? (max(abs(x) - 128, abs(y + 152) - 74) > 0 ? [214, 170, 118] : c) : mixc([206, 158, 106], [178, 128, 80], noise(x * 0.3, y * 0.03, 1))) }) },
+  { id: 'pizza', name: 'Pizza slice', tags: 'food eat snack', group: 'hold', on: 'armR', at: [-22, 116], yaw: 0.2, shape: () => ({
+    box: [-88, -105, 88, 100], zr: 70, gloss: 0.35, shine: 18, sdf: (x, y, z) => smin(max(abs(x) * 0.93 + (y - 84) * 0.36, -y - 62, abs(z) - 9), cone(x, y, z, -62, -66, 0, 62, -66, 0, 17), 8),
+    col: (x, y, z) => { if (y < -52 + sin(x * 0.2) * 4 || z < 0) return mixc([226, 160, 82], [190, 116, 52], noise(x * 0.06, y * 0.06, z * 0.06)); for (const [a, b] of [[-24, -26], [22, -12], [-2, 28]]) if (hypot(x - a, y - b) < 15) return hypot(x - a, y - b) > 12 ? [160, 36, 30] : [206, 62, 48]; return mixc([255, 206, 92], [255, 178, 62], noise(x * 0.07, y * 0.07, 4)); } }) },
+  { id: 'donut', name: 'Donut', tags: 'food eat snack sweet', group: 'hold', on: 'armR', at: [-20, 122], color: '#f58fb4', yaw: 0.3, shape: (c) => ({
+    box: [-90, -90, 90, 90], zr: 60, gloss: 0.7, shine: 34, sdf: (x, y, z) => hypot(hypot(x, y) - 46, z * 0.95) - 29,
+    col: (x, y, z) => { const a = atan2(y, x), r = hypot(x, y); if (z < 4 + sin(a * 7) * 5) return [226, 164, 92]; const u = floor(a * 4), v = floor(r / 17), h = noise(u * 1.7 + 0.5, v * 2.3 + 0.5, 5.5), t = h * 9, p = (a - (u + 0.5) / 4) * r, q = r - (v + 0.5) * 17; if (hypot(max(abs(p * cos(t) + q * sin(t)) - 4.5, 0), q * cos(t) - p * sin(t)) < 2.4 && z > 14 && h > 0.3) return ([[255, 255, 255], [255, 214, 80], [110, 190, 240], [140, 214, 140]] as Colour[])[floor(h * 40) % 4]; return c; } }) },
+  { id: 'burger', name: 'Burger', tags: 'food eat lunch', group: 'hold', on: 'armR', at: [-34, 122], yaw: 0.2, shape: () => look(0.16, {
+    box: [-92, -76, 92, 70], zr: 100, gloss: 0.4, shine: 18, sdf: (x, y, z) => { const a = atan2(x, z); return min(max(ell(x, y, z, 0, -10, 0, 74, 52, 74), y + 12), cyl(x, y, z, 12, 10, 73, 73, 8), cyl(x, y, z, 40, 13, 70, 62, 10), cyl(x, y + sin(a * 9) * 4, z, -6, 4, 82, 82, 3) * 0.8, max(cyl(x, y, z, 1, 3, 78, 78, 2), hypot(x, z) - 84)); },
+    col: (x, y, z) => { if (y < -13) { const h = noise(x * 0.16, y * 0.16, z * 0.16); return y < -28 && h > 0.76 ? [255, 238, 200] : [224, 146, 66]; } if (y < -1) return [126, 188, 74]; if (y < 4) return [255, 196, 60]; return y < 24 ? mixc([112, 62, 40], [80, 42, 28], noise(x * 0.1, y * 0.1, z * 0.1)) : [232, 164, 88]; } }) },
+  { id: 'fish', name: 'Fish', tags: 'food eat snack', group: 'hold', on: 'armR', at: [-30, 126], color: '#7fb2d8', yaw: 0.15, shape: (c) => ({
+    box: [-130, -70, 130, 70], zr: 50, gloss: 0.8, shine: 26, sdf: (x, y, z) => min(smin(ell(x, y, z, 18, 0, 0, 88, 42, 26), cone(x, abs(y), z / 0.4, -72, 0, 0, -108, 28, 0, 9, 14) * 0.45, 18), ell(x, y, z, 6, -40, 0, 34, 16, 6)),
+    col: (x, y) => { const e = hypot(x - 74, y + 8); if (e < 6) return [20, 20, 28]; if (e < 11) return [255, 255, 255]; if (abs(hypot(x - 72, y) - 30) < 2 && x < 56) return shade(c, 0.7); const sc = x < 40 && x > -56 ? 0.92 + 0.12 * step(0.3, 0.9, abs(sin(x * 0.17 + (floor((y + 80) / 12) % 2) * 1.57))) : 1; return shade(mixc(c, CREAM, step(2, 26, y)), sc); } }) },
+  { id: 'heart', name: 'Heart', tags: 'love valentine', group: 'hold', on: 'armR', at: [-30, 116], color: '#ee4466', yaw: 0.2, shape: (c) => ({
+    box: [-95, -80, 95, 85], zr: 60, gloss: 0.9, shine: 30, sdf: (x, y, z) => { const X = abs(x) - 24, Y = y + 4; return smin(ell(X * 0.77 + Y * 0.64, Y * 0.77 - X * 0.64, z, 0, 0, 0, 40, 64, 34), ell(-(abs(x) + 24) * 0.77 + Y * 0.64, Y * 0.77 + (abs(x) + 24) * 0.64, z, 0, 0, 0, 40, 64, 34), 10); }, col: () => c }) },
+  { id: 'flower', name: 'Flower', tags: 'gift love spring tulip', group: 'hold', on: 'armR', at: [-4, 124], color: '#f27f5e', yaw: 0.2, shape: (c) => ({
+    box: [-80, -190, 80, 80], zr: 70, gloss: 0.3, shine: 16, sdf: (x, y, z) => { let d = min(cone(x, y, z, 0, -90, 0, 4, 66, 0, 6), cone(x, y, z / 0.4, 3, 20, 0, 40, -34, 0, 5, 13) * 0.45); for (const [a, k] of [[-0.42, 0], [0.42, 0], [0, 18]]) { const X = x * cos(a) - (y + 90) * sin(a), Y = x * sin(a) + (y + 90) * cos(a); d = min(d, ell(X, Y, z, 0, -40, k, 25, 50, 18)); } return d; },
+    col: (x, y, z) => (y > -86 && !(z > 16 && y < -80) ? [92, 158, 84] : shade(mixc(c, [255, 224, 140], step(-90, -170, y) * 0.35), 1 - 0.1 * abs(sin(x * 0.2)))) }) },
+  // ---- scene
+  { id: 'desk', name: 'Desk', tags: 'table office work furniture', group: 'scene', color: '#c98f5a', shape: (c) => look(0.2, {
+    box: [-520, -60, 520, 270], zr: 200, gloss: 0.12, shine: 12, sdf: (x, y, z) => min(box(x, y, z, 0, 0, 0, 500, 16, 110, 6), box(x, y, z, 0, 125, 10, 470, 112, 80, 5)),
+    col: (x, y, z) => { const n = noise(x * 0.006, y * 0.09, z * 0.09), l = shade(c, 0.86 + 0.24 * n); if (y < 17) return shade(l, 1.08); const X = abs(abs(x) - 235); return abs(max(X - 205, abs(y - 122) - 74)) < 3 ? shade(l, 0.7) : hypot(X, (y - 70) * 1.6) < 17 ? [240, 214, 150] : l; } }) },
+  { id: 'cushion', name: 'Cushion', tags: 'pillow bed sleep nap', group: 'scene', color: '#b99be0', shape: (c) => ({
+    box: [-400, -90, 400, 100], zr: 260, fur: 7, dense: 0.2, flow: down, sdf: (x, y, z) => { const a = x / 380, d = z / 230, p = sqrt(sqrt(a ** 4 + (y / 78) ** 4 + d ** 4)); return (p - 1) * 70 * 0.8; },
+    col: (_x, y) => len(abs(y) < 5 ? CREAM : c, 0.9) }) },
+];
+export const propById: Record<string, PropSpec> = Object.fromEntries(PROPS.map((p) => [p.id, p]));
