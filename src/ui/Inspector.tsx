@@ -3,13 +3,14 @@ import { OWN, type View, VIEWS, mouthOf } from '../art/cats.ts';
 import { earsOf, specOf } from '../art/features.ts';
 import { propById } from '../art/props.ts';
 import { isReal } from '../art/real.ts';
-import { activeCat, addFx, alter, arrange, canReorder, catIn, duplicate, edit, endEdit, flag, get, guard, holderOf, isLow, itemOf, lowLayer, move, partOf, remove, reorder, set, setLow, setReach, shown, target, turn, useArt, useEditor, useSeen } from '../editor.ts';
+import { activeCat, addFx, align, alter, arrange, canReorder, catIn, distribute, duplicate, edit, endEdit, flag, flip, get, group, guard, holderOf, isLow, itemOf, lowLayer, move, partOf, remove, reorder, set, setLow, setReach, shown, target, toggle, turn, ungroup, useArt, useEditor, useSeen } from '../editor.ts';
 import { addAsset, facesOf, lib, viewsOf } from '../library.ts';
 import { type Sel, paintKey, propPaintKey } from '../render.ts';
-import { type Caption, type Cat, type Item, type LowRes, type Part, type Project, type Figure, type Prop, BODY, CRUNCHES, EYES, FACE_NAMES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, facing, isLimb, xf } from '../scene.ts';
-import { Choice, Color, Icon, IconButton, Section, Slider, Splitter, Toggle, degrees, pickFiles, pixels } from './bits.tsx';
+import { type Caption, type Cat, type Item, type LowRes, type Part, type Project, type Figure, type Prop, type Side, BODY, CRUNCHES, EYES, FACE_NAMES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, facing, isLimb, xf } from '../scene.ts';
+import { Choice, Color, Icon, IconButton, type IconName, Section, Slider, Splitter, Toggle, degrees, pickFiles, pixels } from './bits.tsx';
 import { HeadAngles, PartArt, importPart } from './Parts.tsx';
 import { Changes } from './Changes.tsx';
+import { withKey } from './keys.ts';
 import { saveFace } from './Shelf.tsx';
 import { attachTo, nameOfProp } from './Stage.tsx';
 import type { RetouchTool } from './Retouch.tsx';
@@ -18,11 +19,23 @@ export const FONTS = ['Impact', 'Arial Rounded MT Bold', 'Comic Sans MS', 'Marke
 export const labelOf = (i: Item) => (i.type === 'cat' ? 'Cat' : i.type === 'text' ? `“${i.text.split('\n')[0].slice(0, 22) || 'Empty text'}”` : i.type === 'shape' ? SHAPE_NAMES[i.kind] : i.type === 'lowres' ? (i.blur === undefined ? 'Low-res' : 'Blur') : nameOfProp(i.asset, i.name));
 export const SHAPE_NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', bubble: 'Speech bubble', arrow: 'Arrow', line: 'Line' };
 
+const SIDES: [Side, IconName, string][] = [['left', 'alignLeft', 'left edges'], ['center', 'alignCenter', 'middles, side to side'], ['right', 'alignRight', 'right edges'], ['top', 'alignTop', 'top edges'], ['middle', 'alignMiddle', 'middles, up and down'], ['bottom', 'alignBottom', 'bottom edges']];
+/** Lines the selection up: with each other, or a single layer with the canvas. */
+function AlignBar({ many }: { many?: boolean }) { return <div className="aligns" role="toolbar" aria-label={many ? 'Line up' : 'Line up with the canvas'}>{SIDES.map(([side, icon, what]) => <IconButton key={side} icon={icon} label={many ? `Line up ${what}` : `Move to the ${{ left: 'left', center: 'middle, side to side', right: 'right', top: 'top', middle: 'middle, up and down', bottom: 'bottom' }[side]}`} onClick={() => align(side)} />)}</div>; }
+function Several({ ids }: { ids: string[] }) {
+  const p = useEditor((s) => s.project), grouped = p.items.some((i) => i.group && ids.includes(i.id)), one = grouped && new Set(p.items.filter((i) => ids.includes(i.id)).map((i) => i.group)).size === 1;
+  return <Section title={`${ids.length} layers`}>
+    <AlignBar many />
+    {ids.length > 2 && <div className="row"><button type="button" onClick={() => distribute(0)}><Icon name="spreadX" />Space across</button><button type="button" onClick={() => distribute(1)}><Icon name="spreadY" />Space down</button></div>}
+    <div className="row">{!one && <button type="button" title={withKey('Group', 'Mod+G')} onClick={group}>Group</button>}{grouped && <button type="button" title={withKey('Ungroup', 'Mod+Shift+G')} onClick={ungroup}>Ungroup</button>}</div>
+    <p className="note">Shift-click a layer to add it or take it out.</p>
+  </Section>;
+}
 function Actions({ sel }: { sel: Sel }) {
-  const p = useEditor((s) => s.project), o = target(p, sel), i = itemOf(p, sel); if (!o || !i) return null; const now = shown(p, sel)!;
+  const p = useEditor((s) => s.project), o = target(p, sel), i = itemOf(p, sel); if (!o || !i) return null;
   return (
     <div className="actions" role="toolbar" aria-label="Arrange">
-      {i.type !== 'lowres' && <><IconButton icon="flip" label="Flip" keys="Shift+H" onClick={() => move(sel, { flip: !now.flip }, '')} />
+      {i.type !== 'lowres' && <><IconButton icon="flip" label="Flip" keys="Shift+H" onClick={() => flip(sel)} />
       <IconButton icon="copy" label="Duplicate" keys="Mod+D" onClick={() => duplicate(sel)} /></>}
       {!(i.type === 'lowres' && i.one) && <><IconButton icon="up" label="Bring forward" keys="]" onClick={() => arrange(sel, 1)} />
       <IconButton icon="down" label="Send backward" keys="[" onClick={() => arrange(sel, -1)} /></>}
@@ -217,13 +230,13 @@ function Layers({ project, sel, height, onHeight }: { project: Project; sel: Sel
 }
 let dragged: Sel | null = null; // the layer row being dragged
 function Row({ name, sel, o, nested }: { name: string; sel: Sel; o: Part | Item; nested?: boolean }) {
-  const now = useEditor((s) => s.sel), on = now?.item === sel.item && now?.part === sel.part, p = useEditor((s) => s.project), layer = 'type' in o && o.type === 'lowres', id = sel.part ?? sel.item, low = !layer && isLow(p, id), holder = holderOf(p, sel);
+  const now = useEditor((s) => s.sel), more = useEditor((s) => s.more), on = (now?.item === sel.item && now?.part === sel.part) || (!sel.part && more.includes(sel.item)), p = useEditor((s) => s.project), layer = 'type' in o && o.type === 'lowres', id = sel.part ?? sel.item, low = !layer && isLow(p, id), holder = holderOf(p, sel);
   const [over, setOver] = useState(false);
   return (
     <li draggable onDragStart={(e) => { dragged = sel; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/layer', id); }} onDragEnd={() => { dragged = null; }} onDragOver={(e) => { if (dragged && canReorder(dragged, sel)) { e.preventDefault(); setOver(true); } }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); if (dragged) reorder(dragged, sel); }}
       className={`${over ? 'over ' : ''}${on ? 'on' : ''}${o.hidden ? ' dim' : ''}${nested ? ' nested' : ''}${layer && !nested ? ' lowres' : ''}`}>
-      <button type="button" className="name" onClick={() => set({ sel })}>{layer && <Icon name={(o as LowRes).blur === undefined ? 'pixels' : 'blur'} />}{name}</button>
-      {on && !(layer && nested) && <><IconButton icon="up" label={`Bring ${name} forward`} onClick={() => arrange(sel, 1)} /><IconButton icon="down" label={`Send ${name} backward`} onClick={() => arrange(sel, -1)} /></>}
+      <button type="button" className="name" onClick={(e) => (e.shiftKey || e.metaKey || e.ctrlKey ? toggle(sel.item) : set({ sel }))}>{'group' in o && o.group && <Icon name="group" />}{layer && <Icon name={(o as LowRes).blur === undefined ? 'pixels' : 'blur'} />}{name}</button>
+      {on && !more.length && !(layer && nested) && <><IconButton icon="up" label={`Bring ${name} forward`} onClick={() => arrange(sel, 1)} /><IconButton icon="down" label={`Send ${name} backward`} onClick={() => arrange(sel, -1)} /></>}
       {!layer && !(holder && isLow(p, holder)) && <IconButton icon="pixels" label={low ? `Make ${name} sharp` : `Make ${name} low-res`} on={low} onClick={() => setLow(id, !low)} />}
       <IconButton icon={o.locked ? 'lock' : 'open'} label={`${o.locked ? 'Unlock' : 'Lock'} ${name}`} on={!!o.locked} onClick={() => flag(sel, 'locked')} />
       <IconButton icon={o.hidden ? 'shut' : 'eye'} label={`${o.hidden ? 'Show' : 'Hide'} ${name}`} on={!!o.hidden} onClick={() => flag(sel, 'hidden')} />
@@ -232,12 +245,14 @@ function Row({ name, sel, o, nested }: { name: string; sel: Sel; o: Part | Item;
 }
 
 export function Inspector({ onImport, retouch, saveCat, layers, onLayers }: { layers: number; onLayers: (n: number) => void; onImport: (o: { pack?: string; head?: boolean }) => void; retouch: (t: RetouchTool) => void; saveCat?: ReactNode }) {
-  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), item = itemOf(useSeen(), sel), part = partOf(item, sel); useArt();
+  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), item = itemOf(useSeen(), sel), part = partOf(item, sel), more = useEditor((s) => s.more); useArt();
   return (
     <aside className="inspector" aria-label="Settings for the selection">
       <div className="settings">
       {sel && item && <Actions sel={sel} />}
-      {item && <fieldset disabled={!!target(project, sel!)?.locked} className="plain">
+      {more.length > 0 && <Several ids={[sel!.item, ...more]} />}
+      {item && !more.length && <fieldset disabled={!!target(project, sel!)?.locked} className="plain">
+        {!part && item.type !== 'lowres' && !(item.type === 'prop' && item.attach) && <AlignBar />}
         {project.animated && !part && item.type !== 'lowres' && <Changes item={itemOf(project, sel) ?? item} />}
         {item.type === 'cat' && !part && <CatPanel key={item.id} cat={item} sel={sel!} onImport={onImport} onSaveHint={saveCat} />}
         {item.type === 'cat' && part && <PartPanel key={part.id} cat={item} part={part} sel={sel!} onImport={onImport} />}

@@ -7,7 +7,7 @@ import type { Job } from './art/jobs.ts';
 import { UP, baseOf, isReal, realPart } from './art/real.ts';
 import { crunch, soften } from './pixels.ts';
 import { type Fit, artChanged, facesOf, findPart, known, lib, picture, picturesLoading, tight, viewsOf } from './library.ts';
-import { type Caption, type Cat, type Figure, type Frame, GROUND, type Item, type LowRes, type Mat, type Moment, type Part, type Project, type Prop, at, frameAt, inv, isLimb, joint, mat, mul, facing, now, rest, restOrder, restRot, turned, tween } from './scene.ts';
+import { type Caption, type Cat, type Edges, type Figure, type Frame, GROUND, type Item, type LowRes, type Mat, type Moment, type Part, type Project, type Prop, around, at, frameAt, inv, isLimb, joint, mat, mul, facing, now, rest, restOrder, restRot, turned, tween } from './scene.ts';
 const { PI, abs, max, min, round } = Math;
 
 export type Box = [x0: number, y0: number, x1: number, y1: number];
@@ -319,6 +319,8 @@ export function outline(p: Project, sel: Sel, mo: Moment): { m: Mat; box: Box; p
   const n = nodes.find((q) => (sel.part ? q.part?.id === sel.part : q.item.id === item.id)); if (!n) return null;
   return { m: n.m, box: n.box, pivot: propById[item.type === 'prop' ? item.asset : '']?.fit ? [(n.box[0] + n.box[2]) / 2, (n.box[1] + n.box[3]) / 2] : [0, 0], node: n };
 }
+/** The upright rectangle around an object, in canvas units. */
+export function edges(p: Project, id: string, mo: Moment): Edges | null { const o = outline(p, { item: id }, mo); return o && around([[0, 1], [2, 1], [2, 3], [0, 3]].map(([i, j]) => { const [x, y] = at(o.m, o.box[i], o.box[j]); return [x, y, x, y]; })); }
 /** The coordinate frame an object's own x, y and rotation are measured in. */
 export function parentFrame(p: Project, sel: Sel, mo: Moment): Mat {
   [p, mo] = now(p, mo); const item = p.items.find((i) => i.id === sel.item)!;

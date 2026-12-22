@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { propById } from '../art/props.ts';
-import { addPicture, addProp, edit, endEdit, get, guard, itemOf, moment, move, open, partOf, playPause, set, shown, target, useArt, useEditor, watch } from '../editor.ts';
+import { addPicture, addProp, chosen, edit, endEdit, get, groupOf, guard, itemOf, moment, move, moveAll, open, partOf, playPause, select, set, shown, target, toggle, useArt, useEditor, watch } from '../editor.ts';
 import { lib, listProjects, onArt } from '../library.ts';
-import { type Box, type Sel, ctxOf, drawFinal, outline, parentFrame, pick } from '../render.ts';
-import { type Mat, type Project, type Xf, SLOT_NAMES, at, inv, isLimb, lengthOf, makeProp, mat, mul } from '../scene.ts';
+import { type Box, type Sel, ctxOf, drawFinal, edges, outline, parentFrame, pick } from '../render.ts';
+import { type Edges, type Mat, type Project, type Xf, SLOT_NAMES, around, at, inv, isLimb, lengthOf, makeProp, mat, mul } from '../scene.ts';
 import { IconButton, typeWords } from './bits.tsx';
 import { ghost } from './Frames.tsx';
 import { withKey } from './keys.ts';
@@ -12,13 +12,13 @@ const { PI, abs, atan2, hypot, max, min, round } = Math;
 
 interface Camera { z: number; x: number; y: number }
 type Grip = 'scale' | 'wide' | 'tall' | 'rotate';
-interface Drag { sel: Sel; kind: 'move' | 'limb' | Grip | 'pan'; p0: [number, number]; screen: [number, number]; frame: Mat; from: Xf; pivot: [number, number]; box?: Box; m?: Mat; cam: Camera; moved: boolean; tag: string; /** what a click without a drag picks up */ inner?: Sel }
+interface Drag { sel: Sel; kind: 'move' | 'limb' | Grip | 'pan' | 'box'; p0: [number, number]; screen: [number, number]; frame: Mat; from: Xf; pivot: [number, number]; box?: Box; m?: Mat; cam: Camera; moved: boolean; tag: string; /** what a click without a drag picks up */ inner?: Sel; /** several layers moving together, and where each one was */ crowd?: { from: Map<string, Xf>; box: Edges } }
 const SAFE = 0.06;
 
 export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuides: () => void; /** set while the library is closed */ onLibrary?: () => void }) {
   const wrap = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), drag = useRef<Drag | null>(null), space = useRef(false), tapped = useRef(false), fitted = useRef(true);
   const [cam, setCam] = useState<Camera>({ z: 0.5, x: 0, y: 0 }), camRef = useRef(cam); camRef.current = cam;
-  const [snap, setSnap] = useState<{ x?: number; y?: number }>({}), [size, setSize] = useState({ w: 0, h: 0 }), [grabbing, setGrabbing] = useState(false);
+  const [snap, setSnap] = useState<{ x?: number; y?: number }>({}), [size, setSize] = useState({ w: 0, h: 0 }), [grabbing, setGrabbing] = useState(false), [marquee, setMarquee] = useState<Edges | null>(null), more = useEditor((s) => s.more);
   const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), playing = useEditor((s) => s.playing), time = useEditor((s) => (s.playing ? 0 : s.time)); useArt();
 
   const fit = useCallback(() => { const el = wrap.current; if (!el) return; const { w, h } = get().project, W = el.clientWidth, H = el.clientHeight, z = min((W - 90) / w, (H - 130) / h); fitted.current = true; setCam({ z, x: (W - w * z) / 2, y: (H - h * z) / 2 + 6 }); }, []);
@@ -62,8 +62,13 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
     };
     if (e.button === 1 || space.current) { tapped.current = false; return start({ sel: { item: '' }, kind: 'pan' }); }
     if (s.playing) { set({ playing: false }); s = get(); }
+    const near = (id: string) => { const b = edges(s.project, id, moment()); return b ? [b] : []; }, crowd = (ids: string[]) => { const boxes = ids.flatMap(near); return { from: new Map(ids.filter((id) => !s.project.items.find((i) => i.id === id)?.locked).map((id) => [id, { ...shown(s.project, { item: id })! }])), box: boxes.length ? around(boxes) : ([0, 0, 0, 0] as Edges) }; };
+    if (grip && s.sel && s.more.length) { start({ sel: s.sel, kind: grip, crowd: crowd(chosen(s)) }); return; }
     if (grip && s.sel) { const o = outline(s.project, s.sel, moment()); if (o) start({ sel: s.sel, kind: grip, pivot: o.pivot, box: o.box, m: o.m }); return; }
-    const n = pick(s.project, moment(), ...p); if (!n) { set({ sel: null }); return; }
+    const n = pick(s.project, moment(), ...p); if (!n) { if (!e.shiftKey) set({ sel: null }); drag.current = { sel: { item: '' }, kind: 'box', p0: p, screen: [e.clientX, e.clientY], frame: [1, 0, 0, 1, 0, 0], from: { x: 0, y: 0, rot: 0, sx: 1, sy: 1 }, pivot: [0, 0], cam: camRef.current, moved: false, tag: '' }; wrap.current!.setPointerCapture(e.pointerId); return; }
+    if (e.shiftKey) { toggle(n.item.id); return; }
+    const top = n.item.type === 'prop' && n.item.attach ? n.item.attach.cat : n.item.id, many = chosen(s).includes(top) && s.more.length ? chosen(s) : s.sel?.item === top ? [] : groupOf(s.project, top); // a group moves as one until a click picks one thing out of it
+    if (many.length > 1) { const had = s.more.length > 0 && chosen(s).includes(top); if (!had) select([top, ...many.filter((x) => x !== top)]); start({ sel: { item: top }, kind: 'move', crowd: crowd(many), inner: had ? { item: top } : undefined }); return; }
     // the belly picks up the whole cat first and itself on a second click; heads, paws, feet and tails pose it
     const belly = n.part?.slot === 'torso' && s.sel?.item === n.item.id && !(n.item.type === 'cat' && n.part.locked), inner = belly && !s.sel!.part ? { item: n.item.id, part: n.part!.id } : undefined;
     const hit = n.part && n.item.type === 'cat' && (n.part.slot !== 'torso' || (belly && s.sel!.part === n.part.id)) ? drill(n.item, n.part) : undefined, part = hit && n.item.type === 'cat' ? n.item.parts.find((q) => q.id === hit) : undefined, next: Sel = part ? { item: n.item.id, part: part.id } : { item: n.item.id }; set({ sel: next });
@@ -75,6 +80,8 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
     const d = drag.current; if (!d) return; const s = get();
     if (!d.moved && hypot(e.clientX - d.screen[0], e.clientY - d.screen[1]) < 3) return; d.moved = true;
     if (d.kind === 'pan') { fitted.current = false; setCam({ ...d.cam, x: d.cam.x + e.clientX - d.screen[0], y: d.cam.y + e.clientY - d.screen[1] }); return; }
+    if (d.kind === 'box') { const q = point(e); setMarquee(around([[...d.p0, ...d.p0], [...q, ...q]])); return; }
+    if (d.crowd) { crowdTo(d, d.crowd, point(e), e.altKey, e.shiftKey); return; }
     const back = inv(d.frame), a = at(back, ...d.p0), b = at(back, ...point(e)), { from } = d, item = itemOf(s.project, d.sel)!, part = partOf(item, d.sel), tol = 9 / camRef.current.z;
     if (d.kind === 'move') {
       let x = from.x + b[0] - a[0], y = from.y + b[1] - a[1]; const g: typeof snap = {};
@@ -83,8 +90,7 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
         else if (item.type !== 'prop' || !item.attach) {
           const o = outline(s.project, d.sel, moment()), now = shown(s.project, d.sel)!; if (o) {
             const pts = [[0, 1], [2, 1], [2, 3], [0, 3]].map(([i, j]) => at(o.m, o.box[i], o.box[j])), xs = pts.map((q) => q[0] + x - now.x), ys = pts.map((q) => q[1] + y - now.y), { w, h } = s.project;
-            const best = (lo: number, hi: number, len: number, own: number) => { let hit: [number, number] | undefined; for (const [mine, line] of [[(lo + hi) / 2, len / 2], [own, len / 2], [lo, len * SAFE], [hi, len * (1 - SAFE)]]) { const off = line - mine; if (abs(off) < tol && (!hit || abs(off) < abs(hit[0]))) hit = [off, line]; } return hit; };
-            const hx = best(min(...xs), max(...xs), w, x), hy = best(min(...ys), max(...ys), h, NaN); if (hx) { x += hx[0]; g.x = hx[1]; } if (hy) { y += hy[0]; g.y = hy[1]; }
+            const hx = best(min(...xs), max(...xs), w, x, tol), hy = best(min(...ys), max(...ys), h, NaN, tol); if (hx) { x += hx[0]; g.x = hx[1]; } if (hy) { y += hy[0]; g.y = hy[1]; }
           }
         }
       }
@@ -105,8 +111,16 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
     const held = at(mat({ ...from, x: 0, y: 0 }), ...localPivot(d)), after = at(mat({ ...next, x: 0, y: 0 }), ...localPivot(d)); next.x = from.x + held[0] - after[0]; next.y = from.y + held[1] - after[1];
     const { x, y, rot, sx, sy } = next; move(d.sel, { x, y, rot, sx, sy }, d.tag);
   }
+  /** Moves, scales or turns several layers about their shared middle. */
+  function crowdTo(d: Drag, { from, box }: NonNullable<Drag['crowd']>, q: [number, number], free: boolean, steps: boolean) {
+    const { w, h } = get().project, tol = 9 / camRef.current.z, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2; let dx = 0, dy = 0, k = 1, turn = 0;
+    if (d.kind === 'move') { dx = q[0] - d.p0[0]; dy = q[1] - d.p0[1]; const g: typeof snap = {}, hx = free ? undefined : best(box[0] + dx, box[2] + dx, w, NaN, tol), hy = free ? undefined : best(box[1] + dy, box[3] + dy, h, NaN, tol); if (hx) { dx += hx[0]; g.x = hx[1]; } if (hy) { dy += hy[0]; g.y = hy[1]; } setSnap(g); }
+    else if (d.kind === 'rotate') { turn = ((atan2(q[1] - cy, q[0] - cx) - atan2(d.p0[1] - cy, d.p0[0] - cx)) * 180) / PI; if (steps) turn = round(turn / 15) * 15; }
+    else k = min(12, max(0.05, hypot(q[0] - cx, q[1] - cy) / (hypot(d.p0[0] - cx, d.p0[1] - cy) || 1)));
+    const r = (turn * PI) / 180, c = Math.cos(r) * k, s = Math.sin(r) * k; moveAll(new Map([...from].map(([id, o]) => { const x = o.x - cx, y = o.y - cy; return [id, { x: cx + x * c - y * s + dx, y: cy + x * s + y * c + dy, rot: ((o.rot + turn + 540) % 360) - 180, sx: o.sx * k, sy: o.sy * k }]; })), d.tag);
+  }
   const localPivot = (d: Drag): [number, number] => d.pivot;
-  const up = () => { const d = drag.current; if (d?.inner && !d.moved) set({ sel: d.inner }); drag.current = null; setGrabbing(false); setSnap({}); endEdit(); };
+  const up = (e?: React.PointerEvent) => { const d = drag.current; if (d?.kind === 'box' && d.moved && marquee) { const { project: p } = get(), had = e?.shiftKey ? chosen() : [], hit = p.items.filter((i) => i.type !== 'lowres' && !(i.type === 'prop' && i.attach) && !i.hidden && !i.locked).filter((i) => { const b = edges(p, i.id, moment()); return b && b[0] < marquee[2] && b[2] > marquee[0] && b[1] < marquee[3] && b[3] > marquee[1]; }).flatMap((i) => groupOf(p, i.id)); select([...new Set([...hit.reverse(), ...had])]); } setMarquee(null); if (d?.inner && !d.moved) set({ sel: d.inner }); drag.current = null; setGrabbing(false); setSnap({}); endEdit(); };
 
   function drop(e: React.DragEvent) {
     e.preventDefault(); const p = point(e), files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
@@ -118,23 +132,26 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
     const local = at(inv(n.m), ...p), q = makeProp(id, undefined, { attach: { cat: n.item.id, part: n.part.id }, ...upright(n.m, local) }); edit((o) => o.items.push(q)); set({ sel: { item: q.id } });
   }
 
-  const box = !playing && sel ? outline(project, sel, moment()) : null, view: Mat = [cam.z, 0, 0, cam.z, cam.x, cam.y], item = itemOf(project, sel), locked = !!(sel && target(project, sel)?.locked);
+  const several = !playing && more.length ? chosen().flatMap((id) => { const b = edges(project, id, moment()); return b ? [b] : []; }) : [], shared = several.length > 1 ? around(several) : null;
+  const box = playing || !sel ? null : shared ? { m: [1, 0, 0, 1, 0, 0] as Mat, box: shared } : outline(project, sel, moment()), view: Mat = [cam.z, 0, 0, cam.z, cam.x, cam.y], item = itemOf(project, sel), locked = !!(sel && !shared && target(project, sel)?.locked);
   const quad = box && (() => { const m = mul(view, box.m), b = box.box, c = ([[0, 1], [2, 1], [2, 3], [0, 3]] as const).map(([i, j]) => at(m, b[i], b[j])), mid = (p: number[], q: number[]) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], t = mid(c[0], c[1]), bot = mid(c[2], c[3]), l = hypot(t[0] - bot[0], t[1] - bot[1]) || 1; return { c, right: mid(c[1], c[2]), bottom: bot, knob: [t[0] + ((t[0] - bot[0]) / l) * 34, t[1] + ((t[1] - bot[1]) / l) * 34], top: t, joint: sel?.part ? at(m, 0, 0) : null }; })();
   const empty = !project.items.length, [last, setLast] = useState<Project>(); useEffect(() => { if (empty) guard(listProjects().then((l) => setLast(l.find((p) => p.items.length && p.id !== get().project.id)))); }, [empty]);
 
   return (
-    <div ref={wrap} className={`stage${grabbing ? ' grabbing' : ''}`} onPointerDown={down} onPointerMove={moveTo} onPointerUp={up} onPointerCancel={up} onDragOver={(e) => e.preventDefault()} onDrop={drop} onDoubleClick={typeWords} aria-label="Meme canvas" role="application">
+    <div ref={wrap} className={`stage${grabbing ? ' grabbing' : ''}`} onPointerDown={down} onPointerMove={moveTo} onPointerUp={up} onPointerCancel={() => up()} onDragOver={(e) => e.preventDefault()} onDrop={drop} onDoubleClick={typeWords} aria-label="Meme canvas" role="application">
       <canvas ref={canvas} />
       <svg className="overlay" width={size.w} height={size.h} aria-hidden="true">
         {snap.x !== undefined && <line className="snap" x1={cam.x + snap.x * cam.z} x2={cam.x + snap.x * cam.z} y1={cam.y} y2={cam.y + project.h * cam.z} />}
         {snap.y !== undefined && <line className="snap" y1={cam.y + snap.y * cam.z} y2={cam.y + snap.y * cam.z} x1={cam.x} x2={cam.x + project.w * cam.z} />}
+        {several.map((b, i) => <rect key={i} className="each" x={cam.x + b[0] * cam.z} y={cam.y + b[1] * cam.z} width={(b[2] - b[0]) * cam.z} height={(b[3] - b[1]) * cam.z} />)}
+        {marquee && <rect className="marquee" x={cam.x + marquee[0] * cam.z} y={cam.y + marquee[1] * cam.z} width={(marquee[2] - marquee[0]) * cam.z} height={(marquee[3] - marquee[1]) * cam.z} />}
         {quad && <>
           <polygon className={locked ? 'frame locked' : 'frame'} points={quad.c.map((p) => p.join()).join(' ')} />
           {!locked && <>
             <line className="stem" x1={quad.top[0]} y1={quad.top[1]} x2={quad.knob[0]} y2={quad.knob[1]} />
             {quad.joint && <circle className="joint" cx={quad.joint[0]} cy={quad.joint[1]} r="4.5" />}
             {quad.c.map((p, i) => <circle key={i} className="grip" data-grip="scale" cx={p[0]} cy={p[1]} r="7" style={{ cursor: i % 2 ? 'nesw-resize' : 'nwse-resize' }} />)}
-            {item?.type !== 'text' && <><rect className="grip" data-grip="wide" x={quad.right[0] - 6} y={quad.right[1] - 6} width="12" height="12" rx="3" style={{ cursor: 'ew-resize' }} /><rect className="grip" data-grip="tall" x={quad.bottom[0] - 6} y={quad.bottom[1] - 6} width="12" height="12" rx="3" style={{ cursor: 'ns-resize' }} /></>}
+            {item?.type !== 'text' && !shared && <><rect className="grip" data-grip="wide" x={quad.right[0] - 6} y={quad.right[1] - 6} width="12" height="12" rx="3" style={{ cursor: 'ew-resize' }} /><rect className="grip" data-grip="tall" x={quad.bottom[0] - 6} y={quad.bottom[1] - 6} width="12" height="12" rx="3" style={{ cursor: 'ns-resize' }} /></>}
             <g className="knob" transform={`translate(${quad.knob[0]} ${quad.knob[1]})`}><circle data-grip="rotate" r="14" /><path d="M-4.5 3.5a4.5 3.6 0 1 1 9 0c0 2-2 2.6-4.5 2.6s-4.5-.6-4.5-2.6zM-7-1.5a1.8 2.3 0 1 0 .01 0M-2.8-5.5a1.8 2.3 0 1 0 .01 0M2.8-5.5a1.8 2.3 0 1 0 .01 0M7-1.5a1.8 2.3 0 1 0 .01 0" /></g>
           </>}
         </>}
@@ -147,7 +164,7 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
         <button type="button" className="icon-btn" aria-label="Zoom in" title={withKey('Zoom in', '+')} onClick={() => zoom(1.25)}>+</button>
         <IconButton icon="fit" label="Fit canvas to window" keys="0" onClick={fit} />
       </div>
-      <p className="hint" key={time}>{hint(sel)}</p>
+      <p className="hint" key={time}>{more.length ? `${more.length + 1} layers selected. Drag to move them together, or click one to pick it out.` : hint(sel)}</p>
     </div>
   );
 
@@ -164,6 +181,8 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
     if (guidesRef.current) { x.save(); x.translate(k.x, k.y); x.strokeStyle = 'rgba(201,61,102,.55)'; x.lineWidth = 1; x.setLineDash([5, 5]); x.strokeRect(w * SAFE, h * SAFE, w * (1 - 2 * SAFE), h * (1 - 2 * SAFE)); x.beginPath(); x.moveTo(w / 2, 0); x.lineTo(w / 2, h); x.moveTo(0, h / 2); x.lineTo(w, h / 2); x.stroke(); x.restore(); }
   }
 }
+/** The nearest line to stick to: the middle of the canvas or its safe margins. */
+function best(lo: number, hi: number, len: number, own: number, tol: number) { let hit: [number, number] | undefined; for (const [mine, line] of [[(lo + hi) / 2, len / 2], [own, len / 2], [lo, len * SAFE], [hi, len * (1 - SAFE)]]) { const off = line - mine; if (abs(off) < tol && (!hit || abs(off) < abs(hit[0]))) hit = [off, line]; } return hit; }
 // the paint loop outlives renders, so it reads the current setting from here
 /** The view controls of the canvas on screen, for the keyboard. */
 export const camera = { zoom: (_: number) => {}, fit: () => {}, actual: () => {} };

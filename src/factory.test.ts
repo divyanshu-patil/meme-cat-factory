@@ -4,7 +4,7 @@ import { Gif, gifDelays, lzw, mp4, palette } from './encode.ts';
 import { FACES, type Face, lidded, mouthOf } from './art/cats.ts';
 import { type Pixels, applyLiquid, backdrop, blank, combine, grow, liquid, liquify, splitSheet, wand, warp } from './pixels.ts';
 import { FIELD, type Group, combo, press, show } from './ui/keys.ts';
-import { MOTIONS, type MotionId, POSES, addChange, TEMPLATES, applyPose, at, facing, frameAt, inv, lengthOf, makeCat, makeProject, makeProp, makeText, mat, mul, newFrame, now, pin, poseFrom, recast, setKey, shotAt, shotDelays, showFrame, snapshot, startOf, turned, tween, upgrade, vary, xf } from './scene.ts';
+import { MOTIONS, type MotionId, POSES, addChange, TEMPLATES, applyPose, around, at, evenGaps, facing, frameAt, inv, lengthOf, lineUp, makeCat, makeProject, makeProp, makeText, mat, mul, newFrame, now, pin, poseFrom, recast, setKey, shotAt, shotDelays, showFrame, snapshot, startOf, turned, tween, upgrade, vary, xf } from './scene.ts';
 
 const box = (img: Pixels, x0: number, y0: number, w: number, h: number, c = [200, 80, 40, 255]) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) img.data.set(c, (y * img.width + x) * 4); return img; };
 const alphaSum = (p: Pixels) => { let s = 0; for (let k = 3; k < p.data.length; k += 4) s += p.data[k]; return s; };
@@ -62,6 +62,11 @@ test('timed changes: faces, words and appearing follow the clock and leave the o
 test('face sliders take over only what they set', () => {
   const e = makeCat('ginger').eyes; for (const f of Object.keys(FACES) as Face[]) { assert.deepEqual(lidded(FACES[f] as { lid?: number }, e), FACES[f]); const m = mouthOf(f, e); assert.ok(m.open >= 0 && m.open <= 1 && Math.abs(m.smile) <= 1); }
   assert.deepEqual([lidded(FACES.happy as { shut?: 'up' | 'down' }, { ...e, lid: 0.3 }).shut, lidded(FACES.blank as { shut?: 'up' | 'down' }, { ...e, lid: 1 }).shut, mouthOf('happy', { ...e, open: 0 }).smile], [undefined, 'down', 1]);
+});
+test('lining up and even gaps', () => {
+  const a: [number, number, number, number] = [10, 10, 30, 20], b: typeof a = [100, 50, 140, 90], c: typeof a = [40, 0, 50, 5], all = around([a, b, c]); assert.deepEqual(all, [10, 0, 140, 90]);
+  assert.deepEqual(lineUp(a, all, 'right'), [110, 0]); assert.deepEqual(lineUp(c, all, 'middle'), [0, 42.5]); assert.deepEqual(lineUp(b, all, 'top'), [0, -50]); assert.deepEqual(lineUp(b, all, 'center'), [-45, 0]);
+  const d = evenGaps([a, b, c], 0); assert.deepEqual(d, [0, 0, 20]); assert.equal(c[0] + d[2] - a[2], b[0] - (c[2] + d[2])); // 30 | 60..70 | 100
 });
 test('variations leave the original alone', () => { for (const t of TEMPLATES) for (const w of ['cat', 'expression', 'prop', 'background'] as const) { const p = t.make(), was = JSON.stringify(p), q = vary(p, w, ['mochi', 'biscuit', 'inky']); assert.equal(JSON.stringify(p), was); assert.notEqual(q.id, p.id); assert.notEqual(JSON.stringify(q.items) + JSON.stringify(q.bg), JSON.stringify(p.items) + JSON.stringify(p.bg), `${t.id} ${w}`); } });
 test('matrices invert', () => { const m = mul(mat({ x: 5, y: -9, rot: 33, sx: 2, sy: 0.5, flip: true }), mat({ rot: 80, x: 3 })), [x, y] = at(inv(m), ...at(m, 12, 34)); assert.ok(Math.abs(x - 12) < 1e-9 && Math.abs(y - 34) < 1e-9); });

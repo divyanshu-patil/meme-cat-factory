@@ -12,7 +12,7 @@ export interface Key { t: number; x: number; y: number; rot: number; sx: number;
 export interface Paint { asset: string; px: number; py: number; res: number }
 export interface Part extends Xf { id: string; slot: Slot; /** the cat this part's artwork comes from, when it isn't this cat's own */ from?: string; bend: number; hidden?: boolean; locked?: boolean; keys?: Key[]; paint?: Record<string, Paint> }
 export interface Motion { id: MotionId; speed: number; amount: number }
-interface Base extends Xf { id: string; hidden?: boolean; locked?: boolean; keys?: Key[]; motions?: Motion[]; /** in order of time */ changes?: Change[] }
+interface Base extends Xf { id: string; /** items with the same one are picked up together */ group?: string; hidden?: boolean; locked?: boolean; keys?: Key[]; motions?: Motion[]; /** in order of time */ changes?: Change[] }
 /** What an object turns into at a moment, and stays until something else changes it. Before the first one it is simply itself. */
 export interface Change { t: number; face?: Face; /** with a face: its own eyes and mouth */ eyes?: Eyes; /** where the head turns; null is the way the body faces */ look?: View | null; text?: string; hidden?: boolean; /** springs into view */ pop?: boolean }
 export interface Body { head: number; bellyW: number; bellyH: number; paws: number; tail: number }
@@ -227,6 +227,20 @@ export function now(p: Project, mo: Moment): [Project, Moment] {
   if (p.filmed && p.frames?.length && !mo.still) return [{ ...showFrame(p, shotAt(p, mo.t)), filmed: false }, { ...mo, still: true }];
   if (mo.still || !p.items.some((i) => i.changes?.length)) return [p, mo];
   return [{ ...p, items: p.items.map((i) => become(i, mo.t, mo.calm)) }, mo];
+}
+
+// ---------- lining things up ----------
+export type Edges = [x0: number, y0: number, x1: number, y1: number];
+export type Side = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
+export const around = (l: Edges[]): Edges => [min(...l.map((b) => b[0])), min(...l.map((b) => b[1])), max(...l.map((b) => b[2])), max(...l.map((b) => b[3]))];
+/** How far a box has to move to line up inside another. */
+export function lineUp(b: Edges, to: Edges, side: Side): [number, number] {
+  const k = side === 'left' || side === 'right' || side === 'center' ? 0 : 1, d = side === 'left' || side === 'top' ? to[k] - b[k] : side === 'right' || side === 'bottom' ? to[k + 2] - b[k + 2] : (to[k] + to[k + 2] - b[k] - b[k + 2]) / 2; return k ? [0, d] : [d, 0];
+}
+/** Moves that leave the same gap between neighbours. The outer two stay put. */
+export function evenGaps(l: Edges[], axis: 0 | 1): number[] {
+  const order = l.map((b, i) => ({ b, i })).sort((p, q) => p.b[axis] + p.b[axis + 2] - q.b[axis] - q.b[axis + 2]), first = order[0].b, last = order[order.length - 1].b, gap = (last[axis + 2] - first[axis] - l.reduce((s, b) => s + b[axis + 2] - b[axis], 0)) / (l.length - 1), out = l.map(() => 0);
+  let at = first[axis]; for (const { b, i } of order) { out[i] = at - b[axis]; at += b[axis + 2] - b[axis] + gap; } return out;
 }
 
 // ---------- making things ----------

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { addFrame, addFx, aim, addPicture, arrange, copy, duplicate, edit, flag, get, guard, itemOf, modeOf, move, open, outer, paste, redo, remove, say, saveNow, set, setMode, shown, step, stepFrame, target, undo, unsaved, useEditor, useArt } from './editor.ts';
+import { addFrame, addFx, aim, addPicture, arrange, copy, duplicate, edit, flag, flip, get, group, guard, itemOf, modeOf, nudge as push, open, outer, paste, redo, remove, say, saveNow, selectAll, set, setMode, step, stepFrame, target, undo, ungroup, unsaved, useEditor, useArt } from './editor.ts';
 import { bundle, listProjects, removeProject, unbundle } from './library.ts';
 import { type Project, TEXT_STYLES, blankProject, canvases, clampSize, lengthOf, makeShape, makeText, uid } from './scene.ts';
 import { Dialog, Icon, IconButton, type IconName, Shortcuts, Splitter, download, pickFiles, typeWords } from './ui/bits.tsx';
@@ -25,9 +25,9 @@ const drop = (item: Project['items'][number]) => { edit((p) => p.items.push(item
 
 type Tool = [icon: IconName, name: string, run: () => void, key: string];
 // what the keyboard does to the selection; with an effect selected, that means the layer it belongs to
-const unlocked = (s: Sel, run: () => unknown) => { const { project: p } = get(); if (itemOf(p, s)?.locked || target(p, s)?.locked) say('That layer is locked'); else run(); };
+const unlocked = (s: Sel, run: () => unknown) => { const { project: p, more } = get(); if (!more.length && itemOf(p, s)?.locked || target(p, s)?.locked) say('That layer is locked'); else run(); };
 const onLayer = (run: (s: Sel) => unknown, changes = false) => { const { project: p, sel } = get(), s = aim(p, sel); if (s) { if (changes) unlocked(s, () => run(s)); else run(s); } };
-const nudge = (x: number, y: number) => onLayer((s) => { const o = shown(get().project, s)!; move(s, { x: o.x + x, y: o.y + y }, 'nudge' + (s.part ?? s.item)); }, true);
+const nudge = (x: number, y: number) => onLayer((s) => push(s, x, y), true);
 const stack = (by: number) => { const { sel: s } = get(); if (s) arrange(s, by); };
 /** Also puts the name on the system clipboard, so a picture copied earlier doesn't get pasted instead. */
 const copyLayer = (s: Sel) => { const i = itemOf(get().project, s)!; copy(s); void navigator.clipboard?.writeText(i.type === 'text' ? i.text : labelOf(i)).catch(() => {}); };
@@ -62,9 +62,10 @@ export function App() {
       ['Mod+Z', 'Undo', undo], ['Mod+Shift+Z Mod+Y', 'Redo', redo], ['Mod+C', 'Copy', () => onLayer(copyLayer)], ['Mod+X', 'Cut', () => onLayer((s) => { if (get().sel?.item === s.item) { copyLayer(s); remove(s); } }, true)], ['Mod+V', 'Paste a layer or a picture'], ['Mod+D', 'Duplicate', () => onLayer(duplicate)], ['Delete Backspace', 'Delete', () => { const { sel: s } = get(); if (s) unlocked(s, () => remove(s)); }],
       ['Enter', 'Change the words, or pick a cat’s parts', () => onLayer((s) => { const i = itemOf(get().project, s); if (i?.type !== 'cat') typeWords(); else if (!s.part) set({ sel: { item: i.id, part: (i.parts.find((q) => q.slot === 'head') ?? i.parts.at(-1))?.id } }); })], ['Escape', 'Step back out', () => { const { project: p, sel: s } = get(); if (s) set({ sel: outer(p, s) }); }]]],
     ['Layers', [
+      ['Mod+A', 'Select everything', selectAll], ['', 'Select several', undefined, 'Shift-click, or drag a box'], ['Mod+G', 'Group', group], ['Mod+Shift+G', 'Ungroup', ungroup],
       ['Alt+ArrowUp', 'Select the one above', () => step(1)], ['Alt+ArrowDown', 'Select the one below', () => step(-1)], [']', 'Bring forward', () => stack(1)], ['[', 'Send backward', () => stack(-1)], ['}', 'Bring to the front', () => stack(Infinity)], ['{', 'Send to the back', () => stack(-Infinity)],
       ['ArrowLeft', 'Nudge', () => nudge(-1, 0), '← ↑ ↓ →'], ['ArrowRight', '', () => nudge(1, 0)], ['ArrowUp', '', () => nudge(0, -1)], ['ArrowDown', '', () => nudge(0, 1)], ['Shift+ArrowLeft', 'Nudge further', () => nudge(-10, 0), show('Shift+') + ' ← ↑ ↓ →'], ['Shift+ArrowRight', '', () => nudge(10, 0)], ['Shift+ArrowUp', '', () => nudge(0, -10)], ['Shift+ArrowDown', '', () => nudge(0, 10)],
-      ['H', 'Hide or show', () => { const { sel: s } = get(); if (s) flag(s, 'hidden'); }], ['Shift+H', 'Flip', () => onLayer((s) => move(s, { flip: !shown(get().project, s)!.flip }, ''), true)], ['Shift+L', 'Lock or unlock', () => { const { sel: s } = get(); if (s) flag(s, 'locked'); }]]],
+      ['H', 'Hide or show', () => { const { sel: s } = get(); if (s) flag(s, 'hidden'); }], ['Shift+H', 'Flip', () => onLayer(flip, true)], ['Shift+L', 'Lock or unlock', () => { const { sel: s } = get(); if (s) flag(s, 'locked'); }]]],
     ['View', [['+ =', 'Zoom in', () => camera.zoom(1.25)], ['-', 'Zoom out', () => camera.zoom(1 / 1.25)], ['0', 'Fit to window', () => camera.fit()], ['1', 'Actual size', () => camera.actual()], ['', 'Move around', undefined, 'Hold Space and drag'], ['G', 'Guides', toggleGuides], ['\\', 'Open or close the library', library], ['/', 'Search the library', search]]],
     ['Meme', [['Mod+Enter', 'Preview', () => setDialog({ kind: 'preview' })], ['Mod+E', 'Export', toExport], ['Mod+O', 'Your memes', () => setDialog({ kind: 'projects' })], ['Mod+S', 'Save now', () => guard(saveNow().then(() => say('Saved')))], ['', 'Play or pause', undefined, 'Space'], ['K', 'Add a keyframe', addKey], ['X', 'Change the face or words from here on', changeSel], ['N', 'Duplicate as the next frame', addFrame], ['.', 'Next frame', () => stepFrame(1)], [',', 'Frame before', () => stepFrame(-1)], ['?', 'This list', () => setDialog({ kind: 'keys' })]]],
   ];
