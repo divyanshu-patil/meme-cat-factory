@@ -1,15 +1,15 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
-import { open } from './editor.ts';
-import { lib, listProjects, openLibrary } from './library.ts';
-import { TEMPLATES } from './scene.ts';
+import { HERE, open } from './editor.ts';
+import { listProjects, openLibrary } from './library.ts';
+import { blankProject } from './scene.ts';
 import './style.css';
 
 const root = createRoot(document.getElementById('root')!);
 try {
   await openLibrary();
   const all = await listProjects();
-  await open(all.find((p) => p.id === lib.prefs.last) ?? all[0] ?? TEMPLATES[7].make());
+  await open(all.find((p) => p.id === sessionStorage.getItem(HERE)) ?? blankProject());
   root.render(<App />);
 } catch (e) {
   console.error(e);

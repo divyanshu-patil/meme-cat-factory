@@ -3,7 +3,11 @@ import { type Colour, type Ctx, type Shape, type Vec, clamp, cone, ell, mix, mix
 const { hypot, min, max, abs, sin, cos, sqrt, PI } = Math;
 
 export const SLOTS = ['head', 'torso', 'armL', 'armR', 'footL', 'footR', 'tail'] as const;
-export type Slot = (typeof SLOTS)[number];
+/** Separate layers riding on the head of a photoreal cat. The sculpted cats have these built into the head. */
+export const HEAD_SLOTS = ['earL', 'earR', 'eyeL', 'eyeR', 'mouth'] as const;
+export type BodySlot = (typeof SLOTS)[number];
+export type Slot = BodySlot | (typeof HEAD_SLOTS)[number];
+export const onHead = (s: Slot) => (HEAD_SLOTS as readonly Slot[]).includes(s);
 /** Camera turn per view. Left/right are the viewer's. */
 export const VIEWS = { front: 0, 'front-left': -0.66, 'front-right': 0.66, left: -1.36, right: 1.36, rear: PI };
 export type View = keyof typeof VIEWS;

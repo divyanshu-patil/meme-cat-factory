@@ -1,11 +1,13 @@
 // Turns a project at one moment into pictures. The editor, thumbnails and every export share this path.
-import { type EyeSpot, type Slot, catById, drawFace } from './art/cats.ts';
+import { type EyeSpot, type Slot, catById, drawFace, onHead } from './art/cats.ts';
+import { JAW, earTurn, paintEye, paintMouth, specOf } from './art/features.ts';
 import { type PropSpec, propById } from './art/props.ts';
 import type { Ctx } from './art/sdf.ts';
 import type { Job } from './art/jobs.ts';
-import { crunch } from './pixels.ts';
-import { artChanged, facesOf, findPart, lib, picture, picturesLoading, tight } from './library.ts';
-import { type Caption, type Cat, type Figure, type Frame, GROUND, type Item, type Mat, type Part, type Project, type Prop, at, frameAt, inv, isLimb, joint, mat, mul, rest, tween } from './scene.ts';
+import { UP, baseOf, isReal, realPart } from './art/real.ts';
+import { crunch, soften } from './pixels.ts';
+import { type Fit, artChanged, facesOf, findPart, known, lib, picture, picturesLoading, tight } from './library.ts';
+import { type Caption, type Cat, type Figure, type Frame, GROUND, type Item, type LowRes, type Mat, type Part, type Project, type Prop, at, frameAt, inv, isLimb, joint, mat, mul, rest, restRot, tween } from './scene.ts';
 const { PI, abs, max, min, round } = Math;
 
 export type Box = [x0: number, y0: number, x1: number, y1: number];
@@ -40,7 +42,7 @@ export const ready = (draw: () => void) => { misses = 0; draw(); return !misses;
 export const ctxOf = (c: OffscreenCanvas | HTMLCanvasElement) => c.getContext('2d', { willReadFrequently: false }) as Ctx;
 const boxes = new WeakMap<object, Box>();
 function fromAsset(id: string, px: number, py: number, res: number): Sprite | undefined {
-  const c = picture(id); if (!c) { if (lib.assets.has(id)) misses++; return undefined; }
+  const c = picture(id); if (!c) { if (known(id)) misses++; return undefined; }
   let b = boxes.get(c); if (!b) boxes.set(c, (b = tight(c)));
   return { img: c, px, py, res, box: [(b[0] - px) / res, (b[1] - py) / res, (b[2] - px) / res, (b[3] - py) / res] };
 }
@@ -52,27 +54,43 @@ function tinted(id: string, c: OffscreenCanvas, color: string) {
 }
 
 /** Retouching belongs to one character, angle and expression, so switching away and back keeps it. */
-export const paintKey = (cat: Cat, slot: Slot) => `${cat.char}|${cat.view}` + (slot === 'head' ? `|${cat.face}` : '');
+export const paintKey = (cat: Cat, q: Part) => `${q.from ?? cat.char}|${cat.view}` + (q.slot === 'head' || onHead(q.slot) ? `|${cat.face}` : '');
 export const propPaintKey = (p: Prop, cat?: Cat, slot?: Slot) => (propById[p.asset]?.fit && cat && slot ? `${cat.char}|${cat.view}|${slot}` : 'all');
 /** The picture for one body part, before any retouching when raw is set. */
 export function partSprite(cat: Cat, part: Part, res: number, shut = false, mouth = false, raw = false): (Sprite & { mirror?: boolean }) | undefined {
-  const pt = !raw && part.paint?.[paintKey(cat, part.slot)]; if (pt) return fromAsset(pt.asset, pt.px, pt.py, pt.res);
+  const pt = !raw && part.paint?.[paintKey(cat, part)]; if (pt) return fromAsset(pt.asset, pt.px, pt.py, pt.res);
   const { slot } = part, { view } = cat, faces = slot === 'head' && (shut || mouth) ? facesOf(cat.char, view) : null;
-  const want = shut && faces?.has('blink') ? 'blink' : mouth && faces?.has('meow') ? 'meow' : cat.face, f = findPart(cat.char, slot, view, want); if (!f) return undefined;
-  if ('part' in f) { const p = f.part, s = fromAsset(p.asset, p.px, p.py, 1 / p.size); return s && { ...s, mirror: f.mirror }; }
+  const want = shut && faces?.has('blink') ? 'blink' : mouth && faces?.has('meow') ? 'meow' : cat.face, f = findPart(cat.char, slot, view, want, part.from); if (!f) return undefined;
+  if ('part' in f) { const p = f.part; if (p.cut && view !== 'rear' && (slot === 'head' || slot === 'mouth' || slot.startsWith('eye'))) return featured(p, slot, cat, shut, mouth); const s = fromAsset(p.asset, p.px, p.py, 1 / p.size); return s && { ...s, mirror: f.mirror }; }
   const base = baked({ kind: 'part', cat: f.cat, slot, view: slot === 'tail' ? 'front' : view, res }); if (!base || slot !== 'head' || view === 'rear') return base;
   const key = `face,${f.cat},${view},${cat.face},${shut},${mouth},${res},${Object.values(cat.eyes)}`;
   const hit = recall(key); if (hit) return hit;
   const c = new OffscreenCanvas(base.img.width, base.img.height), x = ctxOf(c); x.drawImage(base.img, 0, 0); x.translate(base.px, base.py); x.scale(res, res);
   const eyes = drawFace(x, catById[f.cat], view, cat.face, cat.eyes, shut, mouth); return keep(key, { ...base, img: c, eyes });
 }
+/** A photoreal eye, muzzle or head with the current expression worked into its pixels. */
+function featured(p: Fit, slot: Slot, cat: Cat, shut: boolean, mouth: boolean): Sprite | undefined {
+  const base = fromAsset(p.asset, p.px, p.py, 1 / p.size); if (!base) return undefined; const { face, view, eyes } = cat, eye = slot.startsWith('eye'), spec = specOf(face);
+  if (slot === 'head' ? !spec.blush : eye ? face === 'blank' && !shut && eyes.pupil === 1 && !eyes.cross && !eyes.gazeX && !eyes.gazeY : face === 'blank' && !mouth) return base;
+  const key = `real,${p.asset},${face},${eye ? [shut, eyes.pupil, eyes.cross, eyes.gazeX, eyes.gazeY] : mouth}`, hit = recall(key); if (hit) return hit;
+  const { img } = base, w = img.width, h = img.height, c = new OffscreenCanvas(w, h + (slot === 'mouth' ? JAW : 0)), x = ctxOf(c), box: Box = [...base.box];
+  if (slot === 'head') {
+    x.drawImage(img, 0, 0); x.globalCompositeOperation = 'source-atop'; const mid = realPart(p.asset.split('/')[1], 'mouth', view), r = w * 0.13;
+    if (mid) for (const s of [-1, 1]) { const cx = p.px + mid.ax / p.size + s * w * (view === 'front' ? 0.3 : 0.27), cy = p.py + mid.ay / p.size - h * 0.02, g = x.createRadialGradient(cx, cy, 2, cx, cy, r); g.addColorStop(0, `rgba(240,84,104,${0.55 * spec.blush!})`); g.addColorStop(1, 'rgba(240,84,104,0)'); x.fillStyle = g; x.fillRect(cx - r, cy - r, r * 2, r * 2); }
+  } else {
+    const src = ctxOf(img as OffscreenCanvas).getImageData(0, 0, w, h), b = p.cut!.box.map((v) => v * UP), dark = p.asset.startsWith('cats/tuxedo');
+    const out = eye ? paintEye(src, { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, rx: (b[2] - b[0]) / 2, ry: (b[3] - b[1]) / 2, side: slot === 'eyeL' ? -1 : 1, lash: dark ? [146, 132, 126] : [38, 24, 22] }, face, eyes, shut) : paintMouth(src, p.px, p.py, view, face, mouth);
+    x.putImageData(new ImageData(out.data as Uint8ClampedArray<ArrayBuffer>, out.width, out.height), 0, 0); if (slot === 'mouth') box[3] += JAW * p.size * 0.6;
+  }
+  return keep(key, { ...base, img: c, box });
+}
 /** The picture for a prop. Worn props have one piece per covered body part. */
 export function propSprite(p: Prop, res: number, cat?: Cat, slot?: Slot, raw = false): Sprite | undefined {
   const spec = propById[p.asset], pt = !raw && p.paint?.[propPaintKey(p, cat, slot)]; if (pt) return fromAsset(pt.asset, pt.px, pt.py, pt.res);
   const color = p.color ?? spec?.color ?? '#ffffff';
-  if (!spec) { const c = picture(p.asset); if (!c) { if (lib.assets.has(p.asset)) misses++; return undefined; } const s = fromAsset(p.asset, c.width / 2, c.height / 2, 1)!; return p.color ? { ...s, img: tinted(p.asset, c, p.color) } : s; }
+  if (!spec) { const c = picture(p.asset); if (!c) { if (known(p.asset)) misses++; return undefined; } const s = fromAsset(p.asset, c.width / 2, c.height / 2, 1)!; return p.color ? { ...s, img: tinted(p.asset, c, p.color) } : s; }
   if (!spec.fit) return baked({ kind: 'object', prop: p.asset, color, res });
-  const pack = cat && lib.packs.get(cat.char), body = !cat ? 'mochi' : pack ? (catById[pack.base ?? ''] ? pack.base! : 'mochi') : cat.char;
+  const body = cat && catById[baseOf(cat.char)] ? baseOf(cat.char) : 'mochi';
   return baked({ kind: 'wear', prop: p.asset, cat: body, slot: slot ?? spec.on!, view: cat?.view ?? 'front', color, res });
 }
 
@@ -84,7 +102,7 @@ function put(ctx: Ctx, s: Sprite & { mirror?: boolean }, bend = 0, dir = 1) {
   if (abs(bend) < 0.3) ctx.drawImage(img, -px, -py);
   else {
     // bend by turning thin slices a little at a time, walking away from the joint
-    const L = dir < 0 ? py : h - py, d = L / SLICES, a = ((s.mirror ? -bend : bend) * PI) / 180 / SLICES, over = min(2, d);
+    const L = dir < 0 ? py : h - py, d = L / SLICES, a = ((s.mirror ? -bend : bend) * PI) / 180 / SLICES, over = min(d, 2 + w * 0.5 * abs(a)); // enough overlap that a sharp bend doesn't fan open
     if (dir < 0) ctx.drawImage(img, 0, py, w, h - py, -px, 0, w, h - py); else ctx.drawImage(img, 0, 0, w, py, -px, -py, w, py);
     for (let i = 0; i < SLICES; i++) {
       ctx.rotate(a);
@@ -150,24 +168,43 @@ function tears(c: Ctx, eyes: EyeSpot[], p: number) {
   }
 }
 
+/** Clothes are sculpted around the plush cat Mochi. This stretches them onto a photoreal part, lining hats up with the crown and glasses with the eyes. */
+function tailor(cat: Cat, slot: Slot, spec: PropSpec): Mat {
+  const base = baseOf(cat.char), r = realPart(base, slot, cat.view); if (!r?.cut) return [1, 0, 0, 1, 0, 0];
+  const m = baked({ kind: 'part', cat: 'mochi', slot, view: slot === 'tail' ? 'front' : cat.view, res: SMALL })?.box; if (!m) return [1, 0, 0, 1, 0, 0];
+  const p = picture(r.asset), b = p && fromAsset(r.asset, r.px, r.py, 1 / r.size)?.box; if (!b) { misses++; return [1, 0, 0, 1, 0, 0]; }
+  let [y0, y1, Y0, Y1] = [m[1], m[3], b[1], b[3]]; const eye = slot === 'head' && (realPart(base, 'eyeR', cat.view) ?? realPart(base, 'eyeL', cat.view)); if (slot === 'head') { y0 = MOCHI.crown; y1 = MOCHI.eyes; if (eye) Y1 = eye.ay; else Y1 = b[1] + (b[3] - b[1]) * 0.45; }
+  let sx = (b[2] - b[0]) / (m[2] - m[0]), sy = (Y1 - Y0) / (y1 - y0), x = b[0] - m[0] * sx, y = Y0 - y0 * sy;
+  const about = (k: number, cx: number, cy: number) => { x = cx + (x - cx) * k; y = cy + (y - cy) * k; sx *= k; sy *= k; };
+  if (eye && EYEWEAR.has(spec.id)) { const l = realPart(base, 'eyeL', cat.view), r2 = realPart(base, 'eyeR', cat.view); about(1.12, l && r2 ? (l.ax + r2.ax) / 2 : eye.ax, eye.ay); }
+  if (slot === 'torso' && NECKWEAR.has(spec.id)) { about(1.25, (b[0] + b[2]) / 2, b[1]); y += NECKWEAR.get(spec.id)!; } // their chins sit lower than Mochi's
+  if (spec.layer === 'back') about(1.18, (b[0] + b[2]) / 2, b[1]);
+  return [sx, 0, 0, sy, x, y];
+}
+const MOCHI = { crown: -372, eyes: -154 }, EYEWEAR = new Set(['glasses', 'shades']), NECKWEAR = new Map([['scarf', 34], ['bowtie', 66], ['tie', 34]]);
+/** Where tears fall from. */
+const eyeSpots = (cat: Cat): EyeSpot[] | undefined => (isReal(cat.char) ? (['eyeL', 'eyeR'] as const).flatMap((s) => { const r = realPart(baseOf(cat.char), s, cat.view); return r ? [{ x: r.ax, y: r.ay, rx: ((r.cut.box[2] - r.cut.box[0]) / 2) * r.size * UP, ry: ((r.cut.box[3] - r.cut.box[1]) / 2) * r.size * UP }] : []; }) : undefined);
 /** Moves the whole object about its feet. */
 const sway = (o: Item, base: Mat, d: Frame['root'], ground: number): Mat => (d.x || d.y || d.rot || d.sx !== 1 || d.sy !== 1 ? mul(mul(base, mat({ x: d.x * (o.flip ? -1 : 1), y: d.y + ground })), mul(mat({ rot: d.rot, sx: d.sx, sy: d.sy }), mat({ y: -ground }))) : base);
 export interface Moment { t: number; res: number; still?: boolean }
 export const bodyLift = (c: Cat) => -(joint('footL', 'front')[1] * (c.body.bellyH - 1));
 
-function catNodes(p: Project, cat: Cat, { t, res, still }: Moment): { nodes: Node[]; root: Mat; frame: Frame } {
-  const tw = (o: Item | Part) => (still ? o : tween(o, t, p.duration, p.loop)), frame = frameAt(still ? [] : cat.motions, t, p.duration, (s) => (cat.parts.find((q) => q.slot === s)?.rot ?? 0) + rest(s, cat.view).rot);
-  const root = mul(sway(cat, mat(tw(cat)), frame.root, GROUND), mat({ y: bodyLift(cat) })), torso = cat.parts.find((q) => q.slot === 'torso'), tt = torso ? tw(torso) : { x: 0, y: 0, rot: 0, sx: 1, sy: 1 }, td = frame.parts.torso;
+function catNodes(p: Project, cat: Cat, { t, res, still }: Moment): { nodes: Node[]; root: Mat; spine: Mat; headM: Mat } {
+  const tw = (o: Item | Part) => (still ? o : tween(o, t, p.duration, p.loop)), frame = frameAt(still ? [] : cat.motions, t, p.duration, (s) => { const q = cat.parts.find((o) => o.slot === s); return q ? q.rot + restRot(cat, q) : 0; }), real = isReal(cat.char);
+  const root = mul(sway(cat, mat(tw(cat)), frame.root, GROUND), mat({ y: bodyLift(cat) })), tt = cat.lean, td = frame.parts.torso;
   const spine = mul(root, mat({ x: tt.x + td.x, y: tt.y + td.y, rot: tt.rot + td.rot })), wide = 1 + (cat.body.bellyW - 1) * 0.72, sx = wide * tt.sx * td.sx, sy = cat.body.bellyH * tt.sy * td.sy;
   const mats = new Map<string, { m: Mat; bend: number; dir: number; sprite?: Sprite }>(), nodes: Node[] = [], worn = p.items.filter((i): i is Prop => i.type === 'prop' && i.attach?.cat === cat.id && !i.hidden);
-  for (const q of cat.parts) {
-    const o = tw(q), d = frame.parts[q.slot], r = rest(q.slot, cat.view), f = findPart(cat.char, q.slot, cat.view, cat.face);
-    const [jx, jy] = f && 'part' in f ? [f.mirror ? -f.part.ax : f.part.ax, f.part.ay] : joint(q.slot, cat.view), b = cat.body, k = q.slot === 'head' ? [b.head, b.head] : q.slot === 'tail' ? [b.tail, b.tail] : q.slot === 'torso' ? [b.bellyW, b.bellyH] : q.slot.startsWith('arm') ? [b.paws, 1 + (b.paws - 1) * 0.5] : [b.paws, b.paws];
-    const m = q.slot === 'torso' ? mul(spine, mat({ sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip })) : mul(spine, mat({ x: jx * sx + o.x + d.x, y: jy * sy + o.y + d.y, rot: o.rot + d.rot + (f && 'part' in f ? 0 : r.rot), sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip }));
-    mats.set(q.id, { m, bend: isLimb(q.slot) || q.bend ? q.bend + d.bend + (f && 'part' in f ? 0 : r.bend) : 0, dir: q.slot === 'tail' || q.slot === 'head' ? -1 : 1, sprite: q.hidden ? undefined : partSprite(cat, q, res, frame.shut, frame.mouth) });
+  let headM: Mat = spine; const headFirst = [...cat.parts].sort((a, b) => +onHead(a.slot) - +onHead(b.slot)); // ears, eyes and muzzle ride on the head, so it goes first
+  if (real) { const h = realPart(baseOf(cat.char), 'head', cat.view)!; headM = mul(spine, mat({ x: h.ax, y: h.ay, sx: cat.body.head, sy: cat.body.head })); } let gotHead = false;
+  for (const q of headFirst) {
+    const o = tw(q), d = frame.parts[q.slot], r = rest(q.slot, cat.view), f = findPart(cat.char, q.slot, cat.view, cat.face, q.from), lean = f && 'part' in f ? (f.part.lean ?? 0) : r.rot;
+    const [jx, jy] = f && 'part' in f ? [f.mirror ? -f.part.ax : f.part.ax, f.part.ay] : joint(q.slot, cat.view), b = cat.body, big = q.slot.startsWith('eye') ? cat.eyes.size * (specOf(cat.face).big ?? 1) : 1, k = onHead(q.slot) ? [big, big] : q.slot === 'head' ? [b.head, b.head] : q.slot === 'tail' ? [b.tail, b.tail] : q.slot === 'torso' ? [b.bellyW, b.bellyH] : q.slot.startsWith('arm') ? [b.paws, 1 + (b.paws - 1) * 0.5] : [b.paws, b.paws];
+    const m = onHead(q.slot) ? mul(headM, mat({ x: jx + o.x + d.x, y: jy + o.y + d.y, rot: o.rot + d.rot + (cat.view === 'rear' ? 0 : q.slot.startsWith('ear') ? earTurn(cat.face, q.slot, cat.view === 'left' || cat.view === 'right') : 0), sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip })) : q.slot === 'torso' ? mul(spine, mat({ x: o.x, y: (real ? jy : 0) + o.y, rot: o.rot, sx: k[0] * tt.sx * o.sx * d.sx, sy: k[1] * tt.sy * o.sy * d.sy, flip: o.flip })) : mul(spine, mat({ x: jx * sx + o.x + d.x, y: jy * sy + o.y + d.y, rot: o.rot + d.rot + lean, sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip }));
+    if (q.slot === 'head' && !gotHead) { headM = m; gotHead = true; }
+    mats.set(q.id, { m, bend: isLimb(q.slot) || q.bend ? q.bend + d.bend + (f && 'part' in f ? 0 : r.bend) : 0, dir: q.slot === 'tail' || q.slot === 'head' || q.slot.startsWith('ear') ? -1 : 1, sprite: q.hidden ? undefined : partSprite(cat, q, res, frame.shut, frame.mouth) });
   }
   const propNode = (w: Prop, base: Mat, slot?: Slot, bendInfo?: { bend: number; dir: number; sprite?: Sprite }): Node => {
-    const spec = propById[w.asset], o = tw(w), s = propSprite(w, res, cat, slot); let m = mul(base, mat(o));
+    const spec = propById[w.asset], o = tw(w), s = propSprite(w, res, cat, slot); let m = mul(spec?.fit && real && slot ? mul(base, tailor(cat, slot, spec)) : base, mat(o));
     if (bendInfo?.sprite && !spec?.fit) m = mul(mul(base, bent(bendInfo.bend, bendInfo.dir, bendInfo.sprite, w.y)), mat(o));
     return { item: w, slot, m, sprite: s, box: s?.box ?? NOBOX, draw: (c) => { if (!s) return; c.save(); c.transform(...m); put(c, s, spec?.fit ? (bendInfo?.bend ?? 0) : 0, bendInfo?.dir); if (spec?.label && w.text) label(c, w.text, spec.label); c.restore(); } };
   };
@@ -180,21 +217,25 @@ function catNodes(p: Project, cat: Cat, { t, res, still }: Moment): { nodes: Nod
   const later = (layer: 'neck' | 'top') => { for (const w of worn) if (w.layer === layer) { const info = mats.get(w.attach!.part); if (info) nodes.push(propNode(w, info.m, propById[w.asset]?.fit ? propById[w.asset].on : undefined, info)); } };
   // a waving paw belongs in front of the face
   const order = !still && cat.motions.some((o) => o.id === 'wave') ? [...cat.parts.filter((q) => q.slot !== 'armR'), ...cat.parts.filter((q) => q.slot === 'armR')] : cat.parts;
-  let neck = false;
+  let neck = false; const face = order.findLast((q) => q.slot === 'head' || (onHead(q.slot) && mats.get(q.id)!.sprite)), heads = order.filter((q) => q.slot === 'head'); // glasses go on after the eyes
   for (const q of order) {
-    const info = mats.get(q.id)!; if (q.slot === 'head' && !neck) { later('neck'); neck = true; }
+    const info = mats.get(q.id)!; if ((q.slot === 'head' || onHead(q.slot)) && !neck) { later('neck'); neck = true; }
     pieces(q, 'back');
-    const s = info.sprite; if (s) nodes.push({ item: cat, part: q, slot: q.slot, m: info.m, sprite: s, box: s.box, draw: (c) => { c.save(); c.transform(...info.m); put(c, s, info.bend, info.dir); if (q.slot === 'head' && frame.tears !== null && cat.view !== 'rear') tears(c, s.eyes ?? [-1, 1].map((e) => ({ x: (s.box[0] + s.box[2]) / 2 + e * (s.box[2] - s.box[0]) * 0.2, y: s.box[1] + (s.box[3] - s.box[1]) * 0.6, rx: 40, ry: 40 })), frame.tears); c.restore(); } });
-    pieces(q, 'part');
+    const s = info.sprite; if (s) nodes.push({ item: cat, part: q, slot: q.slot, m: info.m, sprite: s, box: s.box, draw: (c) => { c.save(); c.transform(...info.m); put(c, s, info.bend, info.dir); if (!real && q.slot === 'head' && frame.tears !== null && cat.view !== 'rear') tears(c, s.eyes ?? [-1, 1].map((e) => ({ x: (s.box[0] + s.box[2]) / 2 + e * (s.box[2] - s.box[0]) * 0.2, y: s.box[1] + (s.box[3] - s.box[1]) * 0.6, rx: 40, ry: 40 })), frame.tears); c.restore(); } });
+    if (q.slot !== 'head') pieces(q, 'part');
+    if (q === face) {
+      const spots = frame.tears !== null && eyeSpots(cat); if (spots && spots.length) nodes.push({ item: cat, m: headM, box: [0, 0, 0, 0], draw: (c) => { c.save(); c.transform(...headM); tears(c, spots, frame.tears!); c.restore(); } });
+      for (const h of heads) pieces(h, 'part');
+    }
   }
   if (!neck) later('neck');
   later('top');
-  return { nodes, root, frame };
+  return { nodes, root, spine, headM };
 }
 export function nodesOf(p: Project, mo: Moment): Node[] {
   const out: Node[] = [];
   for (const i of p.items) {
-    if (i.hidden) continue;
+    if (i.hidden || i.type === 'lowres') continue;
     if (i.type === 'cat') { out.push(...catNodes(p, i, mo).nodes); continue; }
     if (i.type === 'prop' && i.attach && p.items.some((c) => c.id === i.attach!.cat && c.type === 'cat')) continue;
     const s = i.type === 'prop' ? propSprite(i, mo.res) : undefined, base = mat(mo.still ? i : tween(i, mo.t, p.duration, p.loop)), n = i.type === 'text' ? textNode(i, base) : i.type === 'shape' ? shapeNode(i, base) : null, box = n?.box ?? s?.box ?? NOBOX;
@@ -213,7 +254,7 @@ export function drawBackdrop(c: Ctx, p: Project) {
 }
 function shadow(c: Ctx, p: Project, i: Item, mo: Moment) {
   const o = mo.still ? i : tween(i, mo.t, p.duration, p.loop), f = frameAt(mo.still ? [] : i.motions, mo.t, p.duration); let ground: number, rx: number;
-  if (i.type === 'cat') { const torso = i.parts.find((q) => q.slot === 'torso'); ground = GROUND - 12; rx = 205 * i.body.bellyW * (torso?.sx ?? 1); }
+  if (i.type === 'cat') { ground = GROUND - 12; rx = 205 * i.body.bellyW * i.lean.sx * (i.parts.find((q) => q.slot === 'torso')?.sx ?? 1); }
   else { const s = i.type === 'prop' ? propSprite(i, mo.res) : undefined; if (!s) return; ground = s.box[3] - 6; rx = (s.box[2] - s.box[0]) * 0.42; }
   const lift = 1 + max(-0.45, min(0, f.root.y) / 420), soft = p.shadow.blur, m = mat({ ...o, rot: 0 });
   c.save(); c.transform(...m); c.translate(f.root.x, ground); const r = rx * p.shadow.size * lift; c.scale(r, r * 0.15);
@@ -223,18 +264,30 @@ function shadow(c: Ctx, p: Project, i: Item, mo: Moment) {
 export function drawProject(c: Ctx, p: Project, mo: Moment, backdrop = true) {
   if (backdrop) drawBackdrop(c, p);
   if (p.shadow.on) for (const i of p.items) if (!i.hidden && (i.type === 'cat' || (i.type === 'prop' && i.grounded && !i.attach))) shadow(c, p, i, mo);
-  for (const n of nodesOf(p, mo)) n.draw(c);
+  // layers with their own blur or low-res go through it first, then a whole cat's effects apply to the cat as one picture
+  const looks = new Map<string, LowRes[]>(); for (const i of p.items) if (i.type === 'lowres' && i.one && !i.hidden) looks.set(i.one, [...(looks.get(i.one) ?? []), i]);
+  const through = (x: Ctx, nodes: Node[], idOf: (n: Node) => string | undefined, draw: (x: Ctx, run: Node[]) => void) => {
+    const key = (n: Node) => { const id = idOf(n); return id && looks.has(id) ? id : undefined; };
+    for (let i = 0; i < nodes.length; ) { const id = key(nodes[i]); let j = i + 1; while (j < nodes.length && key(nodes[j]) === id) j++; const run = nodes.slice(i, j); i = j; let paint = (y: Ctx) => draw(y, run); if (id) for (const l of looks.get(id)!) { const inner = paint; paint = (y) => stamp(y, crunched(p, l, mo, inner), l, p.w, p.h); } paint(x); }
+  };
+  through(c, nodesOf(p, mo), (n) => (n.item.type === 'prop' && n.item.attach ? n.item.attach.cat : n.item.id), (x, run) => through(x, run, (n) => n.part?.id ?? (n.item.type === 'prop' && n.item.attach ? n.item.id : undefined), (y, r) => r.forEach((n) => n.draw(y))));
 }
 
-/** The low-res look: draw small, damage the pixels, then let the caller blow it back up. */
-export function crunched(p: Project, mo: Moment, backdrop = true): OffscreenCanvas {
-  const c = p.crunch, w = max(8, min(p.w, round(c.detail))), h = max(8, round((w * p.h) / p.w)), k = min(1, (w * 2.5) / p.w), big = new OffscreenCanvas(max(1, round(p.w * k)), max(1, round(p.h * k))), b = ctxOf(big); b.scale(big.width / p.w, big.height / p.h); drawProject(b, p, mo, backdrop);
-  const out = new OffscreenCanvas(w, h), x = out.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.drawImage(big, 0, 0, w, h); const img = x.getImageData(0, 0, w, h); crunch(img, c, Math.floor(mo.t * 12)); x.putImageData(img, 0, 0); return out;
+// ---------- low-res and blur layers ----------
+/** Draws small, then blurs or damages the pixels. `stamp` blows the result back up. */
+function crunched(p: Project, look: LowRes, mo: Moment, draw: (c: Ctx) => void): OffscreenCanvas {
+  const w = max(8, min(p.w, round(look.blur === undefined ? look.detail : (p.w * 4) / look.blur))), h = max(8, round((w * p.h) / p.w)), k = min(1, (w * 2.5) / p.w), big = new OffscreenCanvas(max(1, round(p.w * k)), max(1, round(p.h * k))), b = ctxOf(big); b.imageSmoothingQuality = 'high'; b.scale(big.width / p.w, big.height / p.h); draw(b);
+  const out = new OffscreenCanvas(w, h), x = out.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.drawImage(big, 0, 0, w, h); const img = x.getImageData(0, 0, w, h); if (look.blur === undefined) crunch(img, look, Math.floor(mo.t * 12)); else soften(img, (look.blur * w) / p.w); x.putImageData(img, 0, 0); return out;
 }
-/** The finished meme at any size, exactly as previewed. */
+const stamp = (c: Ctx, img: OffscreenCanvas, look: LowRes, w: number, h: number) => { c.save(); c.imageSmoothingEnabled = look.smooth; c.drawImage(img, 0, 0, w, h); c.restore(); };
+/** The finished meme at any size, exactly as previewed. A low-res or blur layer flattens everything under it; what is above it is drawn sharp on top. */
 export function drawFinal(c: Ctx, p: Project, mo: Moment, w: number, h: number, backdrop = true) {
-  c.save(); c.imageSmoothingQuality = 'high';
-  if (p.crunch.on) { c.imageSmoothingEnabled = p.crunch.smooth; c.drawImage(crunched(p, mo, backdrop), 0, 0, w, h); } else { c.scale(w / p.w, h / p.h); drawProject(c, p, mo, backdrop); }
+  const n = p.items.findLastIndex((i) => i.type === 'lowres' && !i.one && !i.hidden); c.save(); c.imageSmoothingQuality = 'high'; c.scale(w / p.w, h / p.h);
+  if (n < 0) drawProject(c, p, mo, backdrop);
+  else {
+    const spot = new Map(p.items.map((i, k) => [i.id, k])), under = (i: Item, k: number) => (i.type === 'prop' && i.attach ? (spot.get(i.attach.cat) ?? k) : k) < n, look = p.items[n] as LowRes, solo = (i: Item) => i.type === 'lowres' && !!i.one; // worn things go wherever their cat goes
+    stamp(c, crunched(p, look, mo, (x) => drawFinal(x, { ...p, items: p.items.filter((i, k) => solo(i) || under(i, k)) }, mo, p.w, p.h, backdrop)), look, p.w, p.h); drawProject(c, { ...p, items: p.items.filter((i, k) => solo(i) || (k !== n && !under(i, k))) }, mo, false);
+  }
   c.restore();
 }
 
@@ -266,7 +319,7 @@ export function outline(p: Project, sel: Sel, mo: Moment): { m: Mat; box: Box; p
 /** The coordinate frame an object's own x, y and rotation are measured in. */
 export function parentFrame(p: Project, sel: Sel, mo: Moment): Mat {
   const item = p.items.find((i) => i.id === sel.item)!, still: Moment = mo;
-  if (item.type === 'cat') { if (!sel.part) return [1, 0, 0, 1, 0, 0]; const { root } = catNodes(p, item, still), q = item.parts.find((o) => o.id === sel.part)!; if (q.slot === 'torso') return root; const t = item.parts.find((o) => o.slot === 'torso'), o = t && tween(t, mo.t, p.duration, p.loop); return o ? mul(root, mat({ x: o.x, y: o.y, rot: o.rot })) : root; }
+  if (item.type === 'cat') { if (!sel.part) return [1, 0, 0, 1, 0, 0]; const { spine, headM } = catNodes(p, item, still); return onHead(item.parts.find((o) => o.id === sel.part)!.slot) ? headM : spine; }
   if (item.type === 'prop' && item.attach) { const n = nodesOf(p, still).find((q) => q.part?.id === item.attach!.part); if (n) return n.m; }
   return [1, 0, 0, 1, 0, 0];
 }

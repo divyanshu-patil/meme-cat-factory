@@ -1,6 +1,7 @@
 // Everything the creator owns, kept in IndexedDB: artwork, cat packs, poses, characters, templates, projects.
-import { type Face, type Slot, type View, CATS, catById, VIEWS } from './art/cats.ts';
-import type { Cat, Pose, Project } from './scene.ts';
+import { type Face, type Slot, type View, CATS, VIEWS, catById, onHead } from './art/cats.ts';
+import { type Cut, BASES, REAL, UP, cutOfArt, isReal, realPart, upright } from './art/real.ts';
+import { type Cat, type Pose, type Project, catName, upgrade } from './scene.ts';
 import { alphaMask, bounds } from './pixels.ts';
 
 export interface Asset { id: string; name: string; kind: 'prop' | 'sheet' | 'part' | 'paint' | 'photo'; blob: Blob }
@@ -11,7 +12,7 @@ export interface Sheet { asset: string; gap: number; /** colour tolerance when a
 export interface Pack { id: string; name: string; base?: string; sheets: Sheet[]; parts: PackPart[] }
 export interface Preset { id: string; name: string; cat: Cat; extras: Project['items'] }
 export interface SavedTemplate { id: string; name: string; project: Project }
-export interface Prefs { favs: string[]; recent: string[]; last?: string }
+export interface Prefs { favs: string[]; recent: string[] }
 
 // ---------- database ----------
 let opening: Promise<IDBDatabase> | undefined;
@@ -35,7 +36,7 @@ export const artChanged = () => { if (queued) return; queued = true; requestAnim
 export async function openLibrary() {
   const [assets, packs, poses, presets, templates, prefs, projects] = await Promise.all([all<Asset>('asset'), all<Pack>('pack'), all<Pose>('pose'), all<Preset>('preset'), all<SavedTemplate>('template'), run('readonly', (s) => s.get('prefs')) as Promise<Prefs | undefined>, all<Project>('project')]);
   Object.assign(lib, { poses, presets, templates }); if (prefs) lib.prefs = prefs;
-  for (const p of packs) lib.packs.set(p.id, p);
+  for (const p of packs) { lib.packs.set(p.id, p); if (p.base) BASES.set(p.id, p.base); } for (const t of templates) upgrade(t.project); for (const t of presets) upgrade({ items: [t.cat] } as unknown as Project);
   const used = JSON.stringify([projects, presets, templates]); // retouch leftovers that nothing points at any more
   for (const a of assets) if (a.kind === 'paint' && !used.includes(a.id)) void del('asset:' + a.id); else lib.assets.set(a.id, a);
   void navigator.storage?.persist?.();
@@ -46,7 +47,7 @@ export async function addAsset(blob: Blob, name: string, kind: Asset['kind'], id
   const a: Asset = { id, name, kind, blob }; images.set(id, await decode(blob)); lib.assets.set(id, a); await put('asset:' + id, a); artChanged(); return a;
 }
 export const removeAsset = async (id: string) => { lib.assets.delete(id); images.delete(id); await del('asset:' + id); artChanged(); };
-export const savePack = async (p: Pack) => { lib.packs.set(p.id, p); await put('pack:' + p.id, p); artChanged(); };
+export const savePack = async (p: Pack) => { lib.packs.set(p.id, p); if (p.base) BASES.set(p.id, p.base); await put('pack:' + p.id, p); artChanged(); };
 export const removePack = async (id: string) => { lib.packs.delete(id); await del('pack:' + id); artChanged(); };
 type Listed = { pose: Pose; preset: Preset; template: SavedTemplate };
 const listOf = { pose: 'poses', preset: 'presets', template: 'templates' } as const;
@@ -59,7 +60,7 @@ export const touchRecent = (id: string) => { lib.prefs.recent = [id, ...lib.pref
 export const ranked = <T extends { id: string }>(prefix: string, xs: T[]): T[] => { const { favs, recent } = lib.prefs, r = (x: T) => { const k = prefix + x.id, i = recent.indexOf(k); return favs.includes(k) ? -1 : i < 0 ? 99 : i; }; return [...xs].sort((a, b) => r(a) - r(b)); };
 
 export const saveProject = (p: Project) => put('project:' + p.id, p);
-export const listProjects = async () => (await all<Project>('project')).sort((a, b) => b.updated - a.updated);
+export const listProjects = async () => (await all<Project>('project')).map(upgrade).sort((a, b) => b.updated - a.updated);
 export const removeProject = (id: string) => del('project:' + id);
 
 // ---------- pictures ----------
@@ -71,27 +72,38 @@ export async function decode(blob: Blob): Promise<Picture> {
   const b = await createImageBitmap(blob), k = Math.min(1, LIMIT / Math.max(b.width, b.height)), c = new OffscreenCanvas(Math.max(1, Math.round(b.width * k)), Math.max(1, Math.round(b.height * k)));
   c.getContext('2d', { willReadFrequently: true })!.drawImage(b, 0, 0, c.width, c.height); b.close(); return c;
 }
+/** The photoreal cats' parts, one file each, fetched when first drawn. */
+const FILES = import.meta.glob<string>('./assets/cats/*/*/*.png', { eager: true, query: '?url', import: 'default' }), fileOf = (id: string) => FILES[`./assets/${id}.png`];
+export const known = (id: string) => lib.assets.has(id) || !!fileOf(id);
+async function builtIn(id: string): Promise<Picture> {
+  const b = await createImageBitmap(await (await fetch(fileOf(id))).blob()), { a, W, H } = upright(cutOfArt(id)!), c = new OffscreenCanvas(W, H), x = c.getContext('2d', { willReadFrequently: true })!;
+  x.imageSmoothingQuality = 'high'; x.translate(W / 2, H / 2); x.rotate(a); x.scale(UP, UP); x.drawImage(b, -b.width / 2, -b.height / 2); b.close(); return c;
+}
 export function picture(id: string): Picture | undefined {
-  const c = images.get(id), a = lib.assets.get(id); if (c || !a) return c;
-  if (!decoding.has(id)) decoding.set(id, decode(a.blob).then((p) => { images.set(id, p); }, () => { images.set(id, new OffscreenCanvas(1, 1)); }).finally(() => { decoding.delete(id); artChanged(); }));
+  const c = images.get(id), a = lib.assets.get(id); if (c || !known(id)) return c;
+  if (!decoding.has(id)) decoding.set(id, (a ? decode(a.blob) : builtIn(id)).then((p) => { images.set(id, p); }, () => { images.set(id, new OffscreenCanvas(1, 1)); }).finally(() => { decoding.delete(id); artChanged(); }));
   return undefined;
 }
 export const picturesLoading = () => [...decoding.values()];
 export const tight = (c: Picture): [number, number, number, number] => { const b = bounds(alphaMask(c.getContext('2d')!.getImageData(0, 0, c.width, c.height)), c.width); return b ? [b[0], b[1], b[0] + b[2], b[1] + b[3]] : [0, 0, c.width, c.height]; };
 
 // ---------- characters ----------
-export const characters = (): { id: string; name: string; note: string; custom: boolean }[] => [...CATS.map((c) => ({ id: c.id, name: c.name, note: c.note, custom: false })), ...[...lib.packs.values()].map((p) => ({ id: p.id, name: p.name, note: p.base ? 'edited ' + (catById[p.base]?.name ?? 'cat') : 'imported', custom: true }))];
-export type Found = { cat: string } | { part: PackPart; mirror: boolean };
+export const characters = (): { id: string; name: string; note: string; kind: 'real' | 'plush' | 'custom' }[] => [...REAL.map((c) => ({ ...c, kind: 'real' as const })), ...CATS.map((c) => ({ id: c.id, name: c.name, note: c.note, kind: 'plush' as const })), ...[...lib.packs.values()].map((p) => ({ id: p.id, name: p.name, note: p.base ? 'edited ' + (catName(p.base) ?? 'cat') : 'imported', kind: 'custom' as const }))];
+/** Artwork ready to place. px, py: joint inside the picture. ax, ay: joint on the body, or on the head for ears, eyes and muzzle. */
+export interface Fit { asset: string; px: number; py: number; ax: number; ay: number; size: number; lean?: number; cut?: Cut }
+export type Found = { cat: string } | { part: Fit; mirror: boolean };
 /** The right artwork for a body part, or null when that angle was never drawn. Never substitutes another angle. */
-export function findPart(char: string, slot: Slot, view: View, face: HeadArt = 'blank'): Found | null {
-  if (catById[char]) return { cat: char };
-  const pack = lib.packs.get(char); if (!pack) return { cat: 'mochi' };
-  const here = pack.parts.filter((p) => p.view === view), mine = here.filter((p) => p.slot === slot);
-  const hit = slot === 'head' ? (mine.find((p) => p.face === face) ?? (pack.base && catById[pack.base] && face !== 'blink' && face !== 'meow' ? undefined : mine.find((p) => (p.face ?? 'blank') === 'blank') ?? mine[0])) : mine[0];
-  if (hit) return { part: hit, mirror: false };
-  const twin = slot === 'armL' ? 'armR' : slot === 'armR' ? 'armL' : slot === 'footL' ? 'footR' : slot === 'footR' ? 'footL' : null, t = twin && here.find((p) => p.slot === twin);
-  if (t) return { part: t, mirror: true };
-  return pack.base && catById[pack.base] ? { cat: pack.base } : null;
+export function findPart(char: string, slot: Slot, view: View, face: HeadArt = 'blank', from?: string): Found | null {
+  const pack = lib.packs.get(char), base = pack ? pack.base : char, has = !!base && (isReal(base) || !!catById[base]);
+  if (pack && !from) {
+    const here = pack.parts.filter((p) => p.view === view), mine = here.filter((p) => p.slot === slot), heads = here.filter((p) => p.slot === 'head');
+    const headFor = () => heads.find((p) => p.face === face) ?? (has && face !== 'blink' && face !== 'meow' ? undefined : heads.find((p) => (p.face ?? 'blank') === 'blank') ?? heads[0]);
+    if (onHead(slot) && headFor()) return null; // an imported head brings its own ears and face
+    const hit = slot === 'head' ? headFor() : mine[0]; if (hit) return { part: hit, mirror: false };
+    const twin = slot === 'armL' ? 'armR' : slot === 'armR' ? 'armL' : slot === 'footL' ? 'footR' : slot === 'footR' ? 'footL' : null, t = twin && here.find((p) => p.slot === twin); if (t) return { part: t, mirror: true };
+  }
+  if (from || (base && isReal(base))) { const r = realPart(from ?? base!, slot, view, base && isReal(base) ? base : from); return r && { part: r, mirror: false }; }
+  return onHead(slot) || (pack && !has) ? null : { cat: has ? base! : 'mochi' };
 }
 export function viewsOf(char: string): View[] {
   const all = Object.keys(VIEWS) as View[], pack = lib.packs.get(char);
@@ -115,9 +127,9 @@ export async function bundle(project: Project): Promise<Blob> {
 export async function unbundle(file: Blob): Promise<Project> {
   let b: Bundle; try { b = JSON.parse(await file.text()); } catch { throw new Error('That file is not a Meme Cat Factory project.'); }
   const p = b?.project, num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
-  if (b?.format !== 'meme-cat-factory' || !p || !Array.isArray(p.items) || !num(p.w) || !num(p.h) || p.w > 4096 || p.h > 4096 || p.w < 1 || p.h < 1 || !num(p.duration) || !p.bg || !p.shadow || !p.crunch) throw new Error('That file is not a Meme Cat Factory project.');
-  if (!p.items.every((i) => ['cat', 'prop', 'text', 'shape'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy].every(num) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
+  if (b?.format !== 'meme-cat-factory' || !p || !Array.isArray(p.items) || !num(p.w) || !num(p.h) || p.w > 4096 || p.h > 4096 || p.w < 1 || p.h < 1 || !num(p.duration) || !p.bg || !p.shadow) throw new Error('That file is not a Meme Cat Factory project.');
+  if (!p.items.every((i) => ['cat', 'prop', 'text', 'shape', 'lowres'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy, ...(i.type === 'lowres' ? [i.detail, i.jpeg, i.fry, i.colors, i.noise, i.blur ?? 1] : [])].every(num) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
   for (const a of b.assets ?? []) if (!lib.assets.has(a.id) && /^data:image\/(png|jpeg|webp|gif);base64,/.test(a.data)) await addAsset(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
   for (const k of b.packs ?? []) if (!lib.packs.has(k.id) && Array.isArray(k.parts)) await savePack(k);
-  return p;
+  return upgrade(p);
 }

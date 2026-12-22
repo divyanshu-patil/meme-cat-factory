@@ -146,6 +146,11 @@ export function feather(m: Mask, w: number, h: number, r: number): Mask {
   for (let k = 0; k < 2; k++) { pass(w, h, (l, i) => l * w + i); pass(h, w, (l, i) => i * w + l); }
   return Uint8Array.from(a, (v) => round(v));
 }
+/** Blurs a whole picture. Colours are weighted by opacity so clear edges don't turn dark. */
+export function soften({ data, width: w, height: h }: Pixels, r: number) {
+  const ch = (f: (k: number) => number) => feather(Uint8Array.from({ length: w * h }, (_, k) => round(f(k * 4))), w, h, r), alpha = ch((k) => data[k + 3]), rgb = [0, 1, 2].map((i) => ch((k) => (data[k + i] * data[k + 3]) / 255));
+  for (let k = 0; k < w * h; k++) { const a = alpha[k]; for (let i = 0; i < 3; i++) if (a) data[k * 4 + i] = (rgb[i][k] * 255) / a; data[k * 4 + 3] = a; }
+}
 /** by > 0 grows the selection, by < 0 shrinks it */
 export function grow(m: Mask, w: number, h: number, by: number): Mask {
   const r = abs(by), soft = feather(m, w, h, r * 2), cut = by > 0 ? 12 : 243; return soft.map((v) => (v > cut ? 255 : 0));

@@ -1,12 +1,13 @@
 // Editor state: the open project, undo history, selection and the play clock.
 import { useSyncExternalStore } from 'react';
-import { addAsset, artVersion, facesOf, lib, onArt, savePrefs, saveProject, touchRecent, viewsOf } from './library.ts';
+import { addAsset, artVersion, facesOf, onArt, saveProject, touchRecent, viewsOf } from './library.ts';
+import { isReal } from './art/real.ts';
 import type { Moment, Sel } from './render.ts';
 import { FULL } from './render.ts';
-import { type Cat, type Item, type Part, type Project, type Prop, type Xf, TEMPLATES, makeCat, makeProp, propAt, restOrder, setKey, snapshot, tween, uid } from './scene.ts';
+import { type Cat, type Item, type LowRes, type Part, type Project, type Prop, type Xf, blankProject, makeBlur, makeCat, makeLowRes, makeProp, propAt, recast, restOrder, setKey, snapshot, tween, uid } from './scene.ts';
 
 export interface State { project: Project; sel: Sel | null; time: number; playing: boolean; past: Project[]; future: Project[]; saved: 'saved' | 'saving' | 'failed'; note: { text: string; bad?: boolean; id: number } | null }
-let state: State = { project: TEMPLATES[0].make(), sel: null, time: 0, playing: false, past: [], future: [], saved: 'saved', note: null };
+let state: State = { project: blankProject(), sel: null, time: 0, playing: false, past: [], future: [], saved: 'saved', note: null };
 let subs: (() => void)[] = [];
 const subscribe = (f: () => void) => { subs.push(f); return () => { subs = subs.filter((g) => g !== f); }; };
 export const get = () => state;
@@ -23,6 +24,7 @@ let tag = '', tagTime = 0, timer: ReturnType<typeof setTimeout> | undefined;
 /** Changes the project. Repeated edits with the same tag (one drag, one slider) undo as one step. */
 export function edit(change: (p: Project) => void, as = '') {
   const next = structuredClone(state.project); change(next); next.updated = Date.now();
+  const here = new Set(next.items.flatMap((i) => (i.type === 'cat' ? [i.id, ...i.parts.map((q) => q.id)] : [i.id]))); next.items = next.items.filter((i) => !(i.type === 'lowres' && i.one && !here.has(i.one))); // an effect goes when its layer goes
   const same = as !== '' && as === tag && Date.now() - tagTime < 1200; tag = as; tagTime = Date.now();
   set({ project: next, past: same ? state.past : [...state.past, state.project].slice(-120), future: [] }); autosave();
 }
@@ -31,11 +33,13 @@ const go = (from: 'past' | 'future', to: 'past' | 'future') => { const s = state
 const keepSel = (p: Project, s: Sel | null) => { const i = s && p.items.find((o) => o.id === s.item); return !i ? null : s!.part && !(i.type === 'cat' && i.parts.some((q) => q.id === s!.part)) ? { item: i.id } : s; };
 export const undo = () => go('past', 'future');
 export const redo = () => go('future', 'past');
-async function save() { clearTimeout(timer); timer = undefined; try { await saveProject(state.project); if (lib.prefs.last !== state.project.id) { lib.prefs.last = state.project.id; await savePrefs(); } set({ saved: 'saved' }); } catch (e) { console.error(e); set({ saved: 'failed' }); } }
+async function save() { clearTimeout(timer); timer = undefined; if (!state.project.items.length && !state.past.length) return; /* an untouched blank canvas isn't worth keeping */ try { await saveProject(state.project); set({ saved: 'saved' }); } catch (e) { console.error(e); set({ saved: 'failed' }); } }
 function autosave() { clearTimeout(timer); if (state.saved !== 'saving') set({ saved: 'saving' }); timer = setTimeout(() => void save(), 500); }
 export const saveNow = save;
 export const unsaved = () => timer !== undefined;
-export async function open(p: Project) { if (timer) await save(); tag = ''; const c = p.items.find((i) => i.type === 'cat'); set({ project: p, sel: c ? { item: c.id } : null, past: [], future: [], time: 0, playing: false }); await save(); }
+/** A reload comes back to the same meme; a new visit starts blank. */
+export const HERE = 'open-meme';
+export async function open(p: Project) { if (timer) await save(); tag = ''; sessionStorage.setItem(HERE, p.id); const c = p.items.find((i) => i.type === 'cat'); set({ project: p, sel: c ? { item: c.id } : null, past: [], future: [], time: 0, playing: false }); await save(); }
 
 // ---------- looking things up ----------
 export const itemOf = (p: Project, s: Sel | null): Item | undefined => (s ? p.items.find((i) => i.id === s.item) : undefined);
@@ -79,23 +83,25 @@ export function swapCat(char: string) {
   const cat = activeCat(state.project, state.sel); touchRecent('cat:' + char);
   if (!cat) return insertCat(char);
   const views = viewsOf(char), view = views.includes(cat.view) ? cat.view : (views[0] ?? 'front'), faces = facesOf(char, view);
-  edit((p) => { const c = catIn(p, cat.id); c.char = char; if (c.view !== view) turn(c, view); if (!faces.has(c.face)) c.face = 'blank'; }); set({ sel: { item: cat.id } });
+  edit((p) => { const c = catIn(p, cat.id); recast(c, char); if (c.view !== view) turn(c, view); if (!faces.has(c.face)) c.face = 'blank'; }); set({ sel: { item: cat.id } });
 }
+/** How big a cat arrives: about half the canvas, leaving room for captions. */
+export const catSize = (p: Project) => (Math.min(p.w, p.h * 0.95) / 1080) * 0.8;
 export function insertCat(char: string) {
-  const { project: p } = state, n = p.items.filter((i) => i.type === 'cat').length, k = Math.min(p.w, p.h * 0.95) / 1080, view = viewsOf(char)[0] ?? 'front', cat = makeCat(char, { view, x: p.w * (n ? 0.74 : 0.5), y: p.h / 2 + 150 * k, sx: k * (n ? 0.72 : 1) }); touchRecent('cat:' + char);
-  edit((q) => { const first = q.items.find((i) => i.type === 'cat'); if (n === 1 && first && Math.abs(first.x - p.w / 2) < 60 && !first.keys?.length) { first.x = p.w * 0.27; first.sx *= 0.72; first.sy *= 0.72; } q.items.push(cat); }); set({ sel: { item: cat.id } });
+  const { project: p } = state, n = p.items.filter((i) => i.type === 'cat').length, k = catSize(p), view = viewsOf(char)[0] ?? 'front', cat = makeCat(char, { view, x: p.w * (n ? 0.74 : 0.5), y: p.h / 2 + 150 * k, sx: k * (n ? 0.86 : 1) }); touchRecent('cat:' + char);
+  edit((q) => { const first = q.items.find((i) => i.type === 'cat'); if (n === 1 && first && Math.abs(first.x - p.w / 2) < 60 && !first.keys?.length) { first.x = p.w * 0.27; first.sx *= 0.86; first.sy *= 0.86; } q.items.push(cat); }); set({ sel: { item: cat.id } });
 }
 /** Changes the camera angle but keeps the pose. */
 export function turn(c: Cat, view: Cat['view']) {
-  const from = restOrder(c.view), was = c.parts.map((q) => q.slot), untouched = from.every((s, i) => was[i] === s); c.view = view;
-  if (untouched) { const o = restOrder(view); c.parts.sort((a, b) => o.indexOf(a.slot) - o.indexOf(b.slot)); }
+  const real = isReal(c.char), from = restOrder(c.view, real), was = c.parts.map((q) => q.slot), untouched = from.every((s, i) => was[i] === s); c.view = view;
+  if (untouched) { const o = restOrder(view, real); c.parts.sort((a, b) => o.indexOf(a.slot) - o.indexOf(b.slot)); }
 }
 export function duplicate(s: Sel) {
   const i = itemOf(state.project, s), q = partOf(i, s); if (!i) return;
   if (q) { const copy: Part = { ...structuredClone(q), id: uid(), x: q.x + 40, y: q.y + 20 }; edit((p) => { const c = catIn(p, i.id), k = c.parts.findIndex((o) => o.id === q.id); c.parts.splice(k + 1, 0, copy); }); set({ sel: { item: i.id, part: copy.id } }); return; }
-  const copy = structuredClone(i); copy.id = uid(); if (!(copy.type === 'prop' && copy.attach)) { copy.x += 60; copy.y += 30; copy.keys?.forEach((k) => { k.x += 60; k.y += 30; }); } else { copy.x += 24; copy.y += 24; }
-  const extra: Item[] = [copy];
-  if (copy.type === 'cat') { const ids = new Map(copy.parts.map((p) => [p.id, uid()])); for (const p of copy.parts) p.id = ids.get(p.id)!; for (const h of heldBy(state.project, i as Cat)) extra.push({ ...structuredClone(h), id: uid(), attach: { cat: copy.id, part: ids.get(h.attach!.part)! } }); }
+  const copy = structuredClone(i); copy.id = uid(); const solo = state.project.items.filter((o): o is LowRes => o.type === 'lowres' && o.one === i.id).map((o) => ({ ...structuredClone(o), id: uid(), one: copy.id })); if (!(copy.type === 'prop' && copy.attach)) { copy.x += 60; copy.y += 30; copy.keys?.forEach((k) => { k.x += 60; k.y += 30; }); } else { copy.x += 24; copy.y += 24; }
+  const extra: Item[] = [copy, ...solo];
+  if (copy.type === 'cat') { const ids = new Map(copy.parts.map((p) => [p.id, uid()])); for (const p of copy.parts) p.id = ids.get(p.id)!; for (const l of state.project.items) if (l.type === 'lowres' && l.one && ids.has(l.one)) extra.push({ ...structuredClone(l), id: uid(), one: ids.get(l.one)! }); for (const h of heldBy(state.project, i as Cat)) extra.push({ ...structuredClone(h), id: uid(), attach: { cat: copy.id, part: ids.get(h.attach!.part)! } }); }
   edit((p) => p.items.push(...extra)); set({ sel: { item: copy.id } });
 }
 const LAYERS = ['back', 'part', 'neck', 'top'] as const;
@@ -107,4 +113,35 @@ export function arrange(s: Sel, by: 1 | -1) {
     else { const loose = p.items.filter((o) => !(o.type === 'prop' && o.attach)), held = p.items.filter((o) => o.type === 'prop' && o.attach); hop(loose, i); p.items = [...loose, ...held]; }
   });
 }
+/** Drags one layer to another's place: whole objects among objects, parts within their cat. */
+export const canReorder = (a: Sel, b: Sel) => (a.part || b.part ? !!a.part && !!b.part && a.item === b.item && a.part !== b.part : a.item !== b.item && ![a, b].some((s) => tied(itemOf(state.project, s))));
+const tied = (i: Item | undefined) => !i || (i.type === 'prop' && !!i.attach) || (i.type === 'lowres' && !!i.one);
+export const reorder = (a: Sel, b: Sel) => canReorder(a, b) && edit((p) => {
+  const put = <T extends { id: string }>(l: T[], from: string, to: string) => { const j = l.findIndex((o) => o.id === to); l.splice(j, 0, ...l.splice(l.findIndex((o) => o.id === from), 1)); };
+  if (a.part) put(catIn(p, a.item).parts, a.part, b.part!); else { const loose = p.items.filter((i) => !tied(i)), rest = p.items.filter(tied); put(loose, a.item, b.item); p.items = [...loose, ...rest]; }
+});
+// ---------- low-res and blur layers ----------
+const isFx = (i: Item, blur: boolean): i is LowRes => i.type === 'lowres' && (i.blur !== undefined) === blur;
+/** The topmost layer of its kind that changes everything beneath it. */
+export const lowLayer = (p: Project, blur = false) => p.items.findLast((i): i is LowRes => isFx(i, blur) && !i.one);
+/** Adds a layer for the selected thing only, or over everything when nothing is selected. Selects the one already there instead of stacking a second. */
+export function addFx(blur: boolean, all = false) {
+  const { project: p, sel } = state, i = itemOf(p, sel), one = all || !i || i.type === 'lowres' ? undefined : (sel!.part ?? i.id), had = p.items.find((o) => isFx(o, blur) && o.one === one), l = had ?? (blur ? makeBlur({ one }) : makeLowRes({ one }));
+  if (!had) edit((q) => q.items.push(l)); set({ sel: { item: l.id } });
+}
+/** Switches an effect between one layer and everything under it. */
+export const setReach = (id: string, all: boolean) => edit((p) => {
+  const l = p.items.find((i): i is LowRes => i.id === id && i.type === 'lowres')!, holds = (i: Item) => i.id === l.one || (i.type === 'cat' && i.parts.some((q) => q.id === l.one)), at = p.items.indexOf(l);
+  if (!all) { const under = p.items.slice(0, at).findLast((i) => !tied(i) && i.type !== 'lowres' && !i.hidden); if (under) l.one = under.id; return; }
+  let k = p.items.findIndex(holds); const on = p.items[k]; if (on?.type === 'prop' && on.attach) k = p.items.findIndex((i) => i.id === on.attach!.cat); delete l.one; p.items.splice(at, 1); p.items.splice(k < 0 ? p.items.length : k + (at < k ? 0 : 1), 0, l);
+});
+export const isLow = (p: Project, id: string, blur = false) => { const n = p.items.findIndex((i) => i.id === id); return p.items.some((i, k) => isFx(i, blur) && !i.hidden && (i.one ? i.one === id : n >= 0 && k > n)); };
+/** The cat a body part or worn thing belongs to, whose effects it shares. */
+export const holderOf = (p: Project, s: Sel): string | undefined => { const i = itemOf(p, s); return s.part ? s.item : i?.type === 'prop' ? i.attach?.cat : undefined; };
+/** Turns low-res or blur on or off for one layer: off lifts it over any layer covering everything, on sends it back under. With none to go under it gets its own. */
+export const setLow = (id: string, on: boolean, blur = false) => edit((p) => {
+  const i = p.items.find((o) => o.id === id && !tied(o)), full = !i ? [] : p.items.filter((o) => isFx(o, blur) && !o.one && !o.hidden); p.items = p.items.filter((o) => !(isFx(o, blur) && o.one === id));
+  if (on && !full.length) { p.items.push(blur ? makeBlur({ one: id }) : makeLowRes({ one: id })); return; } if (!full.length) return;
+  p.items = p.items.filter((o) => o !== i); const at = p.items.indexOf(on ? full[0] : full.at(-1)!); p.items.splice(on ? at : at + 1, 0, i!);
+});
 export const flag = (s: Sel, key: 'hidden' | 'locked') => edit((p) => { const o = target(p, s); if (o) o[key] = !o[key]; });
