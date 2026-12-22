@@ -1,5 +1,5 @@
 // Turns a project at one moment into pictures. The editor, thumbnails and every export share this path.
-import { type EyeSpot, type Slot, catById, drawFace, onHead } from './art/cats.ts';
+import { type EyeSpot, type Slot, VIEWS, catById, drawFace, onHead } from './art/cats.ts';
 import { JAW, earTurn, paintEye, paintMouth, specOf } from './art/features.ts';
 import { type PropSpec, propById } from './art/props.ts';
 import type { Ctx } from './art/sdf.ts';
@@ -8,7 +8,7 @@ import { UP, baseOf, isReal, realPart } from './art/real.ts';
 import { crunch, soften } from './pixels.ts';
 import { type Fit, artChanged, facesOf, findPart, known, lib, picture, picturesLoading, tight, viewsOf } from './library.ts';
 import { type Caption, type Cat, type Edges, type Figure, type Frame, GROUND, type Item, type LowRes, type Mat, type Moment, type Part, type Project, type Prop, around, at, frameAt, inv, isLimb, joint, mat, mul, facing, now, rest, restOrder, restRot, turned, tween } from './scene.ts';
-const { PI, abs, max, min, round } = Math;
+const { PI, abs, cos, max, min, round, sin } = Math;
 
 export type Box = [x0: number, y0: number, x1: number, y1: number];
 export interface Sprite { img: ImageBitmap | OffscreenCanvas; px: number; py: number; res: number; box: Box; eyes?: EyeSpot[] }
@@ -176,12 +176,21 @@ function tailor(cat: Cat, slot: Slot, spec: PropSpec): Mat {
   let [y0, y1, Y0, Y1] = [m[1], m[3], b[1], b[3]]; const eye = slot === 'head' && (realPart(base, 'eyeR', cat.view) ?? realPart(base, 'eyeL', cat.view)); if (slot === 'head') { y0 = MOCHI.crown; y1 = MOCHI.eyes; if (eye) Y1 = eye.ay; else Y1 = b[1] + (b[3] - b[1]) * 0.45; }
   let sx = (b[2] - b[0]) / (m[2] - m[0]), sy = (Y1 - Y0) / (y1 - y0), x = b[0] - m[0] * sx, y = Y0 - y0 * sy;
   const about = (k: number, cx: number, cy: number) => { x = cx + (x - cx) * k; y = cy + (y - cy) * k; sx *= k; sy *= k; };
-  if (eye && EYEWEAR.has(spec.id)) { const l = realPart(base, 'eyeL', cat.view), r2 = realPart(base, 'eyeR', cat.view); about(1.12, l && r2 ? (l.ax + r2.ax) / 2 : eye.ax, eye.ay); }
+  if (eye && EYEWEAR.has(spec.id)) {
+    const l = realPart(base, 'eyeL', cat.view), r2 = realPart(base, 'eyeR', cat.view), a = VIEWS[cat.view], w = catById.mochi.headW; about(1.12, l && r2 ? (l.ax + r2.ax) / 2 : eye.ax, eye.ay);
+    if (l && r2 && abs(cos(a)) > 0.5) { const [z, e] = EYEWEAR.get(spec.id)!; sx = (r2.ax - l.ax) / (2 * e * w * cos(a)); x = (l.ax + r2.ax) / 2 - z * sin(a) * sx; } // one lens over each eye
+    else if (abs(cos(a)) < 0.5) { const s = eyeSpots(cat)![0], [z, e] = EYEWEAR.get(spec.id)!; x = s.x + Math.sign(a) * s.rx * 0.5 - (abs(cos(a)) * -Math.sign(a) * e * w + z * sin(a)) * sx; } // from the side, just in front of the eye
+  }
   if (slot === 'torso' && NECKWEAR.has(spec.id)) { about(1.25, (b[0] + b[2]) / 2, b[1]); y += NECKWEAR.get(spec.id)!; } // their chins sit lower than Mochi's
   if (spec.layer === 'back') about(1.18, (b[0] + b[2]) / 2, b[1]);
   return [sx, 0, 0, sy, x, y];
 }
-const MOCHI = { crown: -372, eyes: -154 }, EYEWEAR = new Set(['glasses', 'shades']), NECKWEAR = new Map([['scarf', 34], ['bowtie', 66], ['tie', 34]]);
+/** From where to where glasses show on a photoreal head: their arms go behind it. */
+function between(cat: Cat): [number, number] | undefined {
+  const r = realPart(baseOf(cat.char), 'head', cat.view), b = r?.cut && picture(r.asset) && fromAsset(r.asset, r.px, r.py, 1 / r.size)?.box; if (!b) return undefined; const a = VIEWS[cat.view], pad = (b[2] - b[0]) * 0.05, far = 1e4;
+  return [a < 0 ? -far : b[0] + pad * (a ? 1.5 : 0.6), a > 0 ? far : b[2] - pad * (a ? 1.5 : 0.6)];
+}
+const MOCHI = { crown: -372, eyes: -154 }, /** how far in front of the head the lenses sit, and how far apart */ EYEWEAR = new Map([['glasses', [208, 100]], ['shades', [208, 100]], ['slim', [214, 92]]]), NECKWEAR = new Map([['scarf', 34], ['bowtie', 66], ['tie', 34]]);
 /** Where tears fall from. */
 const eyeSpots = (cat: Cat): EyeSpot[] | undefined => (isReal(cat.char) ? (['eyeL', 'eyeR'] as const).flatMap((s) => { const r = realPart(baseOf(cat.char), s, cat.view); return r ? [{ x: r.ax, y: r.ay, rx: ((r.cut.box[2] - r.cut.box[0]) / 2) * r.size * UP, ry: ((r.cut.box[3] - r.cut.box[1]) / 2) * r.size * UP }] : []; }) : undefined);
 /** Moves the whole object about its feet. */
@@ -205,7 +214,7 @@ function catNodes(p: Project, cat0: Cat, { t, res, still }: Moment): { nodes: No
   const propNode = (w: Prop, base: Mat, slot?: Slot, bendInfo?: { bend: number; dir: number; sprite?: Sprite }): Node => {
     const spec = propById[w.asset], o = tw(w), s = propSprite(w, res, cat, slot); let m = mul(spec?.fit && real && slot ? mul(base, tailor(turned(cat, slot), slot, spec)) : base, mat(o));
     if (bendInfo?.sprite && !spec?.fit) m = mul(mul(base, bent(bendInfo.bend, bendInfo.dir, bendInfo.sprite, w.y)), mat(o));
-    return { item: w, slot, m, sprite: s, box: s?.box ?? NOBOX, draw: (c) => { if (!s) return; c.save(); c.transform(...m); put(c, s, spec?.fit ? (bendInfo?.bend ?? 0) : 0, bendInfo?.dir); if (spec?.label && w.text) label(c, w.text, spec.label); c.restore(); } };
+    return { item: w, slot, m, sprite: s, box: s?.box ?? NOBOX, draw: (c) => { if (!s) return; c.save(); const e = real && spec && EYEWEAR.has(spec.id) && between(hc); if (e) { c.transform(...base); c.beginPath(); c.rect(e[0], -2000, e[1] - e[0], 4000); c.clip(); c.transform(...inv(base)); } c.transform(...m); put(c, s, spec?.fit ? (bendInfo?.bend ?? 0) : 0, bendInfo?.dir); if (spec?.label && w.text) label(c, w.text, spec.label); c.restore(); } };
   };
   const pieces = (q: Part, layer: 'back' | 'part') => {
     for (const w of worn) {

@@ -48,6 +48,13 @@ const specs = (lens: Colour) => (cat: CatSpec, _s: Slot, c: Colour): Shape => {
   }, col: (x, y, z) => (glass(x, y, z) < 1 && hypot(abs(x) - E, y - 14) < 58 ? lens : len(c, 1)) });
 };
 
+/** Thin oval frames with a flick at the corners, worn low on the nose. */
+const slim = (cat: CatSpec, _s: Slot, c: Colour): Shape => {
+  const w = cat.headW, E = 92 * w, Y = 34, Z = 214, a = 0.16, oval = (x: number, y: number) => { const u = abs(x) - E, v = y - Y; return ell(u * cos(a) - v * sin(a), u * sin(a) + v * cos(a), 0, 0, 0, 0, 70 * w, 45, 9); };
+  return onHead(cat, { gloss: 0.7, shine: 40, sdf: (x, y, z) => { const X = abs(x), o = oval(x, y); return min(hypot(o, z - Z) - 7, max(o, abs(z - Z) - 1.5), cone(x, y, z, -E + 66 * w, Y + 4, Z, E - 66 * w, Y + 4, Z, 7), cone(X, y, z, E + 60 * w, Y - 22, Z - 2, E + 92 * w, Y - 34, Z - 22, 9, 6), cone(X, y, z, E + 88 * w, Y - 33, Z - 20, 262 * w, -8, 70, 6)); },
+    col: (x, y) => (oval(x, y) < -6 ? [255, 246, 246, 0.1] : len(c, 1)) });
+};
+
 const knitTop = (cat: CatSpec, slot: Slot, paint: (x: number, y: number, z: number) => Colour, neck: number): Shape => {
   if (slot !== 'torso') {
     const s = slot === 'armL' ? -1 : 1;
@@ -64,6 +71,7 @@ export const PROPS: PropSpec[] = [
   // ---- head
   { id: 'glasses', name: 'Round glasses', tags: 'specs nerd reading', group: 'wear', on: 'head', color: '#2f2a35', covers: ['head'], fit: specs([235, 245, 255, 0.16]) },
   { id: 'shades', name: 'Sunglasses', tags: 'cool dark glasses', group: 'wear', on: 'head', color: '#1d1a22', covers: ['head'], fit: specs([26, 24, 34, 0.93]) },
+  { id: 'slim', name: 'Slim glasses', tags: 'specs oval red reading nerd', group: 'wear', on: 'head', color: '#d3202c', covers: ['head'], fit: slim },
   { id: 'partyhat', name: 'Party hat', tags: 'birthday cone', group: 'wear', on: 'head', color: '#ef5f86', covers: ['head'], fit: (cat, _s, c) => onHead(cat, {
     fur: 24, dense: 0.2, flow: (x, y, z) => [x, y + 372, z],
     sdf: (x, y, z) => min(cyl(x, y, z, -272, 96, 4, 78, 3), hypot(x, y + 374, z) - 20),
@@ -91,6 +99,12 @@ export const PROPS: PropSpec[] = [
     if (abs(abs(x) - 24) < 4.5 && y > -78 && y < -14 + (x > 0 ? 9 : 0)) return CREAM;
     const p = max(abs(x) - 84 + max(0, 44 - y) * 0.8, abs(y - 56) - 36); return abs(p) < 3 ? shade(c, 0.68) : c;
   }, 31) },
+  { id: 'shorts', name: 'Shorts', tags: 'trousers pants clothes outfit', group: 'wear', on: 'torso', color: '#1b1a1f', covers: ['torso'], fit: (cat, _s, c) => { const b = cat.belly; return onTorso(cat, {
+    fur: 4, dense: 0.3, flow: down, box: [-290 * b, 60, 290 * b, 290], sdf: (x, y, z) => { const X = abs(x); return min(max(torsoSdf(cat, x, y, z) - 9, 108 - y), smax(ell(X, y, z, 94 * b, 176, 44, 84, 74, 96), y - 226, 10)); },
+    col: (x, y, z) => len(shade(c, abs(y - 220) < 5 || abs(y - 116) < 9 ? 1.5 : wool(x, y, z)), 0.7) }); } },
+  { id: 'belly', name: 'Round belly', tags: 'fat bare tummy chubby big', group: 'wear', on: 'torso', color: '#f8ebe4', covers: ['torso'], fit: (cat, _s, c) => { const b = cat.belly, N = 84, body = (x: number, y: number, z: number) => smin(smax(torsoSdf(cat, x, y, z) - 7, y - 150, 30), ell(x, y, z, 0, 62, 92, 192 * b, 140, 214 * b), 60); let Z = 380; while (Z > 0 && body(0, N, Z) > 0.5) Z -= body(0, N, Z); return onTorso(cat, {
+    gloss: 0.06, shine: 6, zr: 390, box: [-370 * b, -225, 370 * b, 250], sdf: (x, y, z) => smax(body(x, y, z), -ell(x, y, z, 0, N, Z, 9, 13, 15), 9),
+    col: (x, y, z, _nx, ny) => { const blush = clamp(ny * 0.16 + noise(x * 0.02, y * 0.02, z * 0.02) * 0.16) + (hypot(x, (y - N) * 0.8, z - Z) < 17 ? 0.5 : 0); return len(mixc(c, [214, 150, 132], clamp(blush)), 1); } }); } },
   { id: 'scarf', name: 'Scarf', tags: 'winter wool clothes', group: 'wear', on: 'torso', layer: 'neck', color: '#e0a02f', covers: ['torso'], fit: (cat, _s, c) => onTorso(cat, {
     fur: 7, dense: 0.28, flow: down, sdf: (x, y, z) => { const d = torsoSdf(cat, x, y, z); return smin(smax(d - 34, abs(y + 80 - x * 0.05) - 28, 36), z < 0 ? 999 : max(smax(d - 24, abs(x - 62) - 32, 18), y - 78, -y - 90), 12); },
     col: (x, y, z) => len(shade(y > 58 ? CREAM : sin((y > -54 ? y : x * 0.8) * 0.13) > 0.55 ? CREAM : c, wool(x, y, z)), y > 62 ? 1.4 : 0.9) }) },
@@ -143,6 +157,18 @@ export const PROPS: PropSpec[] = [
     box: [-80, -190, 80, 80], zr: 70, gloss: 0.3, shine: 16, sdf: (x, y, z) => { let d = min(cone(x, y, z, 0, -90, 0, 4, 66, 0, 6), cone(x, y, z / 0.4, 3, 20, 0, 40, -34, 0, 5, 13) * 0.45); for (const [a, k] of [[-0.42, 0], [0.42, 0], [0, 18]]) { const X = x * cos(a) - (y + 90) * sin(a), Y = x * sin(a) + (y + 90) * cos(a); d = min(d, ell(X, Y, z, 0, -40, k, 25, 50, 18)); } return d; },
     col: (x, y, z) => (y > -86 && !(z > 16 && y < -80) ? [92, 158, 84] : shade(mixc(c, [255, 224, 140], step(-90, -170, y) * 0.35), 1 - 0.1 * abs(sin(x * 0.2)))) }) },
   // ---- scene
+  { id: 'baguette', name: 'Baguette', tags: 'food bread loaf long', group: 'scene', color: '#d9923f', shape: (c) => { const cut = (x: number, y: number) => step(0.45, 0.8, sin((x + y * 1.5) * 0.047)) * step(46, 20, abs(y + 6)); return look(0.12, {
+    box: [-290, -90, 290, 90], zr: 110, gloss: 0.1, shine: 10, sdf: (x, y, z) => (cone(x, y, z, -205, 0, 0, 205, 0, 0, 66) + (x / 205) ** 4 * 12 - (z > 0 ? cut(x, y) * 7 : 0)) * 0.8,
+    col: (x, y, z) => mixc(shade(c, 0.78 + noise(x * 0.05, y * 0.05, z * 0.05) * 0.4 - clamp((y - 10) / 160)), [252, 226, 168], z > 0 ? cut(x, y) * 0.92 : 0) }); } },
+  { id: 'burrito', name: 'Burrito', tags: 'food wrap foil lunch', group: 'scene', color: '#e3bd86', yaw: 0.3, shape: (c) => { const torn = (x: number, z: number) => -34 + sin(atan2(x, z) * 9) * 9 + noise(x * 0.09, z * 0.09, 3) * 22, foil = (x: number, y: number, z: number) => cyl(x, y, z, 60, 150, 104, 84, 40) - noise(x * 0.05, y * 0.045, z * 0.05) * 11; return look(0.24, {
+    box: [-150, -170, 150, 250], zr: 170, gloss: 0.22, shine: 14, sdf: (x, y, z) => min(max(foil(x, y, z), torn(x, z) - y), max(abs(cyl(x, y, z, 30, 160, 90, 66, 6) + 5) - 5, -y - 118), cyl(x, y, z, -78, 30, 68, 68, 16) - noise(x * 0.08, y * 0.08, z * 0.08) * 14) * 0.7,
+    col: (x, y, z) => { if (y > torn(x, z) && foil(x, y, z) < 2) return shade([206, 210, 217], 0.8 + noise(x * 0.06, y * 0.05, z * 0.06) * 0.42); if (hypot(x, z) > 80) return shade(c, noise(x * 0.06, y * 0.06, z * 0.06) > 0.66 ? 0.72 : 1); const n = noise(x * 0.07, y * 0.07, z * 0.07 + 9); return n > 0.6 ? [96, 150, 62] : n > 0.42 ? [120, 62, 40] : n > 0.3 ? [214, 72, 52] : [240, 222, 186]; } }); } },
+  { id: 'butter', name: 'Butter', tags: 'food dairy yellow dish', group: 'scene', color: '#f7d24a', yaw: 0.5, shape: (c) => look(0.38, {
+    box: [-190, -80, 190, 90], zr: 200, gloss: 0.3, shine: 20, sdf: (x, y, z) => min(box(x, y, z, 12, -4, 0, 96, 36, 42, 7), box(x, y, z, -108, 24, 0, 9, 34, 40, 5), smax(ell(x, y, z, 0, 34, 0, 172, 26, 96), 34 - y, 8)),
+    col: (x, y, z) => (y > 31 ? [240, 241, 246] : shade(c, 0.94 + noise(x * 0.04, y * 0.04, z * 0.04) * 0.12)) }) },
+  { id: 'printer', name: 'Printer', tags: 'office work paper machine', group: 'scene', color: '#5d6470', shape: (c) => look(0.3, {
+    box: [-250, -230, 250, 190], zr: 260, gloss: 0.35, shine: 24, sdf: (x, y, z) => min(smax(box(x, y, z, 0, 0, -10, 178, 82, 110, 24), -box(x, y, z, 0, 40, 96, 138, 24, 60, 8), 6), box(abs(x), y, z, 194, 4, -10, 34, 92, 116, 22), box(x, y + (z + 70) * -0.35, z, 0, -120, -70, 118, 96, 4, 3), box(x, y, z, 0, 66, 96, 126, 7, 76, 5)),
+    col: (x, y, z) => (hypot(x - 194, y + 34) < 9 && z > 60 ? [90, 200, 255] : abs(x) > 160 ? [172, 180, 192] : y < -84 && z < -40 ? [238, 236, 230] : y > 14 && z > 30 ? shade(c, 0.5) : c) }) },
   { id: 'desk', name: 'Desk', tags: 'table office work furniture', group: 'scene', color: '#c98f5a', shape: (c) => look(0.2, {
     box: [-520, -60, 520, 270], zr: 200, gloss: 0.12, shine: 12, sdf: (x, y, z) => min(box(x, y, z, 0, 0, 0, 500, 16, 110, 6), box(x, y, z, 0, 125, 10, 470, 112, 80, 5)),
     col: (x, y, z) => { const n = noise(x * 0.006, y * 0.09, z * 0.09), l = shade(c, 0.86 + 0.24 * n); if (y < 17) return shade(l, 1.08); const X = abs(abs(x) - 235); return abs(max(X - 205, abs(y - 122) - 74)) < 3 ? shade(l, 0.7) : hypot(X, (y - 70) * 1.6) < 17 ? [240, 214, 150] : l; } }) },
