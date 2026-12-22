@@ -1,8 +1,8 @@
 import { type ReactNode, useDeferredValue, useState } from 'react';
-import type { Face } from '../art/cats.ts';
+import { type Face, plainEyes } from '../art/cats.ts';
 import { PROPS, type PropSpec } from '../art/props.ts';
-import { activeCat, addPicture, addProp, catIn, catSize, edit, get, guard, heldBy, insertCat, open, say, set, swapCat, useArt, useEditor } from '../editor.ts';
-import { characters, facesOf, lib, picture, ranked, removeAsset, removeFrom, removePack, saveTo, toggleFav, touchRecent } from '../library.ts';
+import { activeCat, addPicture, alter, addProp, catIn, catSize, edit, get, guard, heldBy, insertCat, open, say, set, swapCat, useArt, useEditor, useSeen } from '../editor.ts';
+import { type OwnFace, characters, facesOf, lib, picture, ranked, removeAsset, removeFrom, removePack, saveTo, toggleFav, touchRecent } from '../library.ts';
 import { type Cat, type Pose, type Project, type Twist, EYES, FACE_NAMES, POSES, TEMPLATES, applyPose, facing, makeCat, makeProp, makeProject, poseFrom, propAt, uid, vary } from '../scene.ts';
 import { Icon, IconButton, pickFiles } from './bits.tsx';
 import { withKey } from './keys.ts';
@@ -29,7 +29,7 @@ const Trash = ({ name, onClick }: { name: string; onClick: () => void }) => <Ico
 
 export function Shelf({ onImport, open: showing, onClose }: { onImport: (o: { pack?: string; head?: boolean }) => void; open: boolean; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('Cats'), [query, setQuery] = useState(''), q = useDeferredValue(query.trim().toLowerCase());
-  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), art = useArt(), cat = activeCat(project, sel), char = cat?.char ?? 'ginger';
+  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), art = useArt(), cat = activeCat(useSeen(), sel), char = cat?.char ?? 'ginger';
   const match = (...t: (string | undefined)[]) => !q || t.some((s) => s?.toLowerCase().includes(q)), see = (t: Tab) => (q ? true : tab === t);
   const look = JSON.stringify([char, cat?.view, cat?.look, cat?.face, cat?.eyes, cat?.body]); // thumbnails show your cat, so they refresh when it changes
   const posed = (pose: Pose): Cat => { const c = makeCat(char, { view: cat?.view, body: cat?.body, eyes: cat?.eyes, face: cat?.face }); applyPose(c, pose); return c; };
@@ -55,9 +55,10 @@ export function Shelf({ onImport, open: showing, onClose }: { onImport: (o: { pa
   })();
 
   const expr = see('Faces') && (() => {
-    const all = ranked('face:', (Object.keys(FACE_NAMES) as Face[]).map((id) => ({ id, name: FACE_NAMES[id] }))).filter((f) => match(f.name, 'expression face'));
-    return <>{cat && facing(cat, 'head') === 'rear' && !q ? <p className="note">This cat is facing away. Turn it around in the panel on the right to change its expression.</p> : !!all.length && <Group title={q ? 'Expressions' : undefined}>{all.map((f) => <Card key={f.id} id={'face:' + f.id} name={f.name} on={cat?.face === f.id} off={cat && !faces.has(f.id) ? 'No artwork yet' : undefined} crop={HEAD_CROP} stamp={f.id + JSON.stringify([char, cat?.view, cat?.eyes]) + (lib.packs.has(char) ? art : '')} make={() => [makeCat(char, { view: cat?.view, face: f.id, eyes: cat?.eyes ?? EYES })]} onPick={() => { if (!cat) return say('Add a cat first'); touchRecent('face:' + f.id); edit((s) => { catIn(s, cat.id).face = f.id; }); }} />)}</Group>}
-      {!q && <div className="shelf-actions"><button type="button" onClick={() => onImport({ pack: lib.packs.has(char) ? char : undefined, head: true })}>Import another head</button></div>}</>;
+    const all = ranked('face:', (Object.keys(FACE_NAMES) as Face[]).map((id) => ({ id, name: FACE_NAMES[id] }))).filter((f) => match(f.name, 'expression face')), own = ranked('face:', lib.faces).filter((f) => match(f.name, 'expression face'));
+    return <>{cat && facing(cat, 'head') === 'rear' && !q ? <p className="note">This cat is facing away. Turn it around in the panel on the right to change its expression.</p> : !!all.length && <Group title={q ? 'Expressions' : undefined}>{all.map((f) => <Card key={f.id} id={'face:' + f.id} name={f.name} on={cat?.face === f.id} off={cat && !faces.has(f.id) ? 'No artwork yet' : undefined} crop={HEAD_CROP} stamp={f.id + JSON.stringify([char, cat?.view, cat && plainEyes(cat.eyes)]) + (lib.packs.has(char) ? art : '')} make={() => [makeCat(char, { view: cat?.view, face: f.id, eyes: plainEyes(cat?.eyes ?? EYES) })]} onPick={() => { if (!cat) return say('Add a cat first'); touchRecent('face:' + f.id); alter(cat.id, { face: f.id }); }} />)}</Group>}
+      {!!own.length && <Group title="Your expressions">{own.map((f) => <Card key={f.id} id={'face:' + f.id} name={f.name} on={!!cat && sameFace(cat, f)} crop={HEAD_CROP} stamp={f.id + char + cat?.view} make={() => [makeCat(char, { view: cat?.view, face: f.face, eyes: f.eyes })]} onPick={() => { if (!cat) return say('Add a cat first'); touchRecent('face:' + f.id); alter(cat.id, { face: f.face, eyes: { ...f.eyes } }); }} actions={<Trash name={f.name} onClick={() => guard(removeFrom('face', f.id))} />} />)}</Group>}
+      {!q && <div className="shelf-actions"><button type="button" disabled={!cat} onClick={() => cat && saveFace(cat)}>Save this expression</button><button type="button" onClick={() => onImport({ pack: lib.packs.has(char) ? char : undefined, head: true })}>Import another head</button></div>}</>;
   })();
 
   const props = see('Props') && (() => {
@@ -88,6 +89,9 @@ export function Shelf({ onImport, open: showing, onClose }: { onImport: (o: { pa
     </aside>
   );
 }
+export const sameFace = (c: { face?: Face; eyes?: Cat['eyes'] }, f: OwnFace) => c.face === f.face && JSON.stringify(Object.entries(c.eyes ?? {}).sort()) === JSON.stringify(Object.entries(f.eyes).sort());
+/** Keeps the face the sliders made, to use on any cat. */
+export const saveFace = (cat: Cat) => { const name = prompt('Name this expression', `${FACE_NAMES[cat.face]}, my way`); if (name?.trim()) guard(saveTo('face', { id: 'face-' + uid(), name: name.trim(), face: cat.face, eyes: { ...cat.eyes } }).then(() => say(`Saved ${name.trim()} under Faces`))); };
 const SMALL_ITEM: Crop = [400, 390, 280, 280], WIDE: Crop = [0, 260, 1080, 700], TALL: Crop = [165, -60, 750, 780];
 const picProp = (id: string) => { const c = picture(id), k = c ? 940 / Math.max(c.width, c.height) : 1; return { ...propAt(id, { x: 540, y: 540 }), sx: k, sy: k }; };
 async function fitPicture(id: string, blob: Blob) { const b = await createImageBitmap(blob), { w, h } = get().project, k = Math.min(1, (w * 0.7) / b.width, (h * 0.7) / b.height); b.close(); edit((p) => { const o = p.items.find((i) => i.id === id); if (o) o.sx = o.sy = k; }, 'fit'); }

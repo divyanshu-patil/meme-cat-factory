@@ -1,5 +1,5 @@
 // The editable meme: its data, poses, motions and keyframes. No DOM here, so it can be tested on its own.
-import { type BodySlot, type Eyes, type Face, HEAD_SLOTS, SLOTS, type Slot, VIEWS, type View, catById, onHead } from './art/cats.ts';
+import { type BodySlot, type Eyes, type Face, HEAD_SLOTS, SLOTS, type Slot, VIEWS, type View, catById, onHead, plainEyes } from './art/cats.ts';
 import { type Layer, propById } from './art/props.ts';
 import { REAL, baseOf, isReal, realPart } from './art/real.ts';
 import type { Crunch } from './pixels.ts';
@@ -12,7 +12,9 @@ export interface Key { t: number; x: number; y: number; rot: number; sx: number;
 export interface Paint { asset: string; px: number; py: number; res: number }
 export interface Part extends Xf { id: string; slot: Slot; /** the cat this part's artwork comes from, when it isn't this cat's own */ from?: string; bend: number; hidden?: boolean; locked?: boolean; keys?: Key[]; paint?: Record<string, Paint> }
 export interface Motion { id: MotionId; speed: number; amount: number }
-interface Base extends Xf { id: string; hidden?: boolean; locked?: boolean; keys?: Key[]; motions?: Motion[] }
+interface Base extends Xf { id: string; hidden?: boolean; locked?: boolean; keys?: Key[]; motions?: Motion[]; /** in order of time */ changes?: Change[] }
+/** What an object turns into at a moment, and stays until something else changes it. Before the first one it is simply itself. */
+export interface Change { t: number; face?: Face; /** with a face: its own eyes and mouth */ eyes?: Eyes; /** where the head turns; null is the way the body faces */ look?: View | null; text?: string; hidden?: boolean; /** springs into view */ pop?: boolean }
 export interface Body { head: number; bellyW: number; bellyH: number; paws: number; tail: number }
 export interface Cat extends Base { type: 'cat'; char: string; view: View; /** where the head is turned, when not the same way as the body */ look?: View; face: Face; eyes: Eyes; body: Body; /** how the pose tilts and squashes the whole body; the belly's own numbers move only the belly */ lean: Xf; parts: Part[]; motions: Motion[]; pose?: string }
 export interface Prop extends Base { type: 'prop'; asset: string; name?: string; color?: string; text?: string; attach?: { cat: string; part: string }; layer?: Layer; paint?: Record<string, Paint>; /** casts a floor shadow */ grounded?: boolean }
@@ -200,11 +202,31 @@ export const showFrame = (p: Project, f: Shot): Project => ({ ...p, frame: f.id,
 export const shotDelays = (secs: number[]) => { let t = 0; return secs.map((s) => { const a = round(t * 100); t += s; return max(2, round(t * 100) - a); }); };
 
 // ---------- the project at one moment ----------
-export interface Moment { t: number; res: number; /** as posed: no motion, no keyframes */ still?: boolean }
+const POP = 0.34, spring = (u: number) => (u >= 1 ? 1 : 1 + 2.9 * (u - 1) ** 3 + 1.9 * (u - 1) ** 2);
+function become(o: Item, t: number, calm?: boolean): Item {
+  if (!o.changes?.length) return o; const out = { ...o, changes: undefined } as Item; let k = 1;
+  for (const c of o.changes) {
+    if (c.t > t + 1e-6) break;
+    if (out.type === 'cat') { if (c.face) { out.face = c.face; out.eyes = c.eyes ?? plainEyes(out.eyes); } if (c.look !== undefined) out.look = c.look ?? undefined; }
+    if (c.text !== undefined && 'text' in out) out.text = c.text;
+    if (c.hidden !== undefined) { out.hidden = c.hidden; k = !c.hidden && c.pop && !calm ? spring((t - c.t) / POP) : 1; }
+  }
+  if (k !== 1) { const grow = <T extends { sx: number; sy: number }>(x: T): T => ({ ...x, sx: x.sx * k || 1e-3, sy: x.sy * k || 1e-3 }); Object.assign(out, grow(out)); out.keys = out.keys?.map(grow); }
+  return out;
+}
+/** The change that decides something at this moment, or nothing when the object itself still does. */
+export const ruling = (o: Item, t: number, key: 'face' | 'look' | 'text' | 'hidden') => o.changes?.findLast((c) => c.t <= t + 1e-6 && c[key] !== undefined);
+export function addChange(o: Item, t: number, what: Omit<Change, 't'>) {
+  const l = (o.changes ??= []), put = (t: number, c: Omit<Change, 't'>) => { const had = l.find((x) => abs(x.t - t) < 0.04); if (had) Object.assign(had, c); else l.push({ t, ...c }); }; t = round(t * 100) / 100;
+  if (what.hidden === false && t >= 0.04 && !l.some((c) => c.t < t && c.hidden !== undefined)) put(0, { hidden: true }); // it can't appear unless it was gone
+  put(t, what); l.sort((a, b) => a.t - b.t);
+}
+export interface Moment { t: number; res: number; /** nothing caught halfway into view */ calm?: boolean; /** as posed: no motion, no keyframes */ still?: boolean }
 /** What there is to draw at a moment. Safe to apply twice. */
 export function now(p: Project, mo: Moment): [Project, Moment] {
   if (p.filmed && p.frames?.length && !mo.still) return [{ ...showFrame(p, shotAt(p, mo.t)), filmed: false }, { ...mo, still: true }];
-  return [p, mo];
+  if (mo.still || !p.items.some((i) => i.changes?.length)) return [p, mo];
+  return [{ ...p, items: p.items.map((i) => become(i, mo.t, mo.calm)) }, mo];
 }
 
 // ---------- making things ----------

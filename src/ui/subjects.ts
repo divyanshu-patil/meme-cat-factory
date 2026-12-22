@@ -4,7 +4,7 @@ import { propById } from '../art/props.ts';
 import { catIn, catSize, edit, get, itemOf, moment, partOf, set } from '../editor.ts';
 import { addAsset } from '../library.ts';
 import { type Node, type Sel, type Sprite, FULL, ctxOf, drawFinal, nodesOf, outline, paintKey, partSprite, propPaintKey, propSprite, settle } from '../render.ts';
-import { type Moment, type Cat, type Mat, type Project, type Prop, SLOT_NAMES, at, propAt, uid } from '../scene.ts';
+import { type Moment, type Cat, type Mat, type Project, type Prop, SLOT_NAMES, at, now, propAt, uid } from '../scene.ts';
 import { labelOf } from './Inspector.tsx';
 import { nameOfProp } from './Stage.tsx';
 
@@ -51,7 +51,7 @@ export async function addGroup(cat: Cat, slots: Slot[], name: string) {
 }
 
 export async function load(key: SubjectKey, sel: Sel | null): Promise<Subject> {
-  const { project } = get(), mo = moment(), item = itemOf(project, sel);
+  const mo = moment(), [project] = now(get().project, mo), item = itemOf(project, sel);
   if (key.kind === 'part' || key.kind === 'prop') {
     const cat = (key.kind === 'part' ? item : item?.type === 'prop' && item.attach ? project.items.find((i) => i.id === item.attach!.cat) : undefined) as Cat | undefined, part = key.kind === 'part' && cat ? partOf(cat, { item: cat.id, part: key.part })! : undefined, prop = item?.type === 'prop' ? item : undefined, slot = prop && propById[prop.asset]?.on;
     let s: Sprite | undefined; await settle(() => { s = part ? partSprite(cat!, part, FULL) : propSprite(prop!, FULL, cat, slot); }); if (!s) throw new Error('There is no artwork here to retouch.');

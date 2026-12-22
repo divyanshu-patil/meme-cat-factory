@@ -63,7 +63,7 @@ export function partSprite(cat: Cat, part: Part, res: number, shut = false, mout
   const want = shut && faces?.has('blink') ? 'blink' : mouth && faces?.has('meow') ? 'meow' : cat.face, f = findPart(cat.char, slot, view, want, part.from); if (!f) return undefined;
   if ('part' in f) { const p = f.part; if (p.cut && view !== 'rear' && (slot === 'head' || slot === 'mouth' || slot.startsWith('eye'))) return featured(p, slot, cat, shut, mouth); const s = fromAsset(p.asset, p.px, p.py, 1 / p.size); return s && { ...s, mirror: f.mirror }; }
   const base = baked({ kind: 'part', cat: f.cat, slot, view: slot === 'tail' ? 'front' : view, res }); if (!base || slot !== 'head' || view === 'rear') return base;
-  const key = `face,${f.cat},${view},${cat.face},${shut},${mouth},${res},${Object.values(cat.eyes)}`;
+  const key = `face,${f.cat},${view},${cat.face},${shut},${mouth},${res},${JSON.stringify(cat.eyes)}`;
   const hit = recall(key); if (hit) return hit;
   const c = new OffscreenCanvas(base.img.width, base.img.height), x = ctxOf(c); x.drawImage(base.img, 0, 0); x.translate(base.px, base.py); x.scale(res, res);
   const eyes = drawFace(x, catById[f.cat], view, cat.face, cat.eyes, shut, mouth); return keep(key, { ...base, img: c, eyes });
@@ -71,15 +71,15 @@ export function partSprite(cat: Cat, part: Part, res: number, shut = false, mout
 /** A photoreal eye, muzzle or head with the current expression worked into its pixels. */
 function featured(p: Fit, slot: Slot, cat: Cat, shut: boolean, mouth: boolean): Sprite | undefined {
   const base = fromAsset(p.asset, p.px, p.py, 1 / p.size); if (!base) return undefined; const { face, view, eyes } = cat, eye = slot.startsWith('eye'), spec = specOf(face);
-  if (slot === 'head' ? !spec.blush : eye ? face === 'blank' && !shut && eyes.pupil === 1 && !eyes.cross && !eyes.gazeX && !eyes.gazeY : face === 'blank' && !mouth) return base;
-  const key = `real,${p.asset},${face},${eye ? [shut, eyes.pupil, eyes.cross, eyes.gazeX, eyes.gazeY] : mouth}`, hit = recall(key); if (hit) return hit;
+  if (slot === 'head' ? !spec.blush : eye ? face === 'blank' && !shut && eyes.pupil === 1 && !eyes.cross && !eyes.gazeX && !eyes.gazeY && eyes.lid === undefined && eyes.slant === undefined : face === 'blank' && !mouth && eyes.open === undefined && eyes.smile === undefined) return base;
+  const key = `real,${p.asset},${face},${eye ? [shut, eyes.pupil, eyes.cross, eyes.gazeX, eyes.gazeY, eyes.lid, eyes.slant] : [mouth, eyes.open, eyes.smile]}`, hit = recall(key); if (hit) return hit;
   const { img } = base, w = img.width, h = img.height, c = new OffscreenCanvas(w, h + (slot === 'mouth' ? JAW : 0)), x = ctxOf(c), box: Box = [...base.box];
   if (slot === 'head') {
     x.drawImage(img, 0, 0); x.globalCompositeOperation = 'source-atop'; const mid = realPart(p.asset.split('/')[1], 'mouth', view), r = w * 0.13;
     if (mid) for (const s of [-1, 1]) { const cx = p.px + mid.ax / p.size + s * w * (view === 'front' ? 0.3 : 0.27), cy = p.py + mid.ay / p.size - h * 0.02, g = x.createRadialGradient(cx, cy, 2, cx, cy, r); g.addColorStop(0, `rgba(240,84,104,${0.55 * spec.blush!})`); g.addColorStop(1, 'rgba(240,84,104,0)'); x.fillStyle = g; x.fillRect(cx - r, cy - r, r * 2, r * 2); }
   } else {
     const src = ctxOf(img as OffscreenCanvas).getImageData(0, 0, w, h), b = p.cut!.box.map((v) => v * UP), dark = p.asset.startsWith('cats/tuxedo');
-    const out = eye ? paintEye(src, { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, rx: (b[2] - b[0]) / 2, ry: (b[3] - b[1]) / 2, side: slot === 'eyeL' ? -1 : 1, lash: dark ? [146, 132, 126] : [38, 24, 22] }, face, eyes, shut) : paintMouth(src, p.px, p.py, view, face, mouth);
+    const out = eye ? paintEye(src, { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, rx: (b[2] - b[0]) / 2, ry: (b[3] - b[1]) / 2, side: slot === 'eyeL' ? -1 : 1, lash: dark ? [146, 132, 126] : [38, 24, 22] }, face, eyes, shut) : paintMouth(src, p.px, p.py, view, face, mouth, eyes);
     x.putImageData(new ImageData(out.data as Uint8ClampedArray<ArrayBuffer>, out.width, out.height), 0, 0); if (slot === 'mouth') box[3] += JAW * p.size * 0.6;
   }
   return keep(key, { ...base, img: c, box });
@@ -198,7 +198,7 @@ function catNodes(p: Project, cat0: Cat, { t, res, still }: Moment): { nodes: No
   for (const q of headFirst) {
     const o = tw(q), d = frame.parts[q.slot], r = rest(q.slot, cat.view), view = facing(cat, q.slot), f = findPart(cat.char, q.slot, view, cat.face, q.from), lean = f && 'part' in f ? (f.part.lean ?? 0) : r.rot;
     const [jx, jy] = f && 'part' in f ? [f.mirror ? -f.part.ax : f.part.ax, f.part.ay] : joint(q.slot, cat.view), b = cat.body, big = q.slot.startsWith('eye') ? cat.eyes.size * (specOf(cat.face).big ?? 1) : 1, k = onHead(q.slot) ? [big, big] : q.slot === 'head' ? [b.head, b.head] : q.slot === 'tail' ? [b.tail, b.tail] : q.slot === 'torso' ? [b.bellyW, b.bellyH] : q.slot.startsWith('arm') ? [b.paws, 1 + (b.paws - 1) * 0.5] : [b.paws, b.paws];
-    const m = onHead(q.slot) ? mul(headM, mat({ x: jx + o.x + d.x, y: jy + o.y + d.y, rot: o.rot + d.rot + (view === 'rear' ? 0 : q.slot.startsWith('ear') ? earTurn(cat.face, q.slot, view === 'left' || view === 'right') : 0), sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip })) : q.slot === 'torso' ? mul(spine, mat({ x: o.x, y: (real ? jy : 0) + o.y, rot: o.rot, sx: k[0] * tt.sx * o.sx * d.sx, sy: k[1] * tt.sy * o.sy * d.sy, flip: o.flip })) : mul(spine, mat({ x: jx * sx + o.x + d.x, y: jy * sy + o.y + d.y, rot: o.rot + d.rot + lean, sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip }));
+    const m = onHead(q.slot) ? mul(headM, mat({ x: jx + o.x + d.x, y: jy + o.y + d.y, rot: o.rot + d.rot + (view === 'rear' ? 0 : q.slot.startsWith('ear') ? earTurn(cat.face, q.slot, view === 'left' || view === 'right', cat.eyes.ears) : 0), sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip })) : q.slot === 'torso' ? mul(spine, mat({ x: o.x, y: (real ? jy : 0) + o.y, rot: o.rot, sx: k[0] * tt.sx * o.sx * d.sx, sy: k[1] * tt.sy * o.sy * d.sy, flip: o.flip })) : mul(spine, mat({ x: jx * sx + o.x + d.x, y: jy * sy + o.y + d.y, rot: o.rot + d.rot + lean, sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip }));
     if (q.slot === 'head' && !gotHead) { headM = m; gotHead = true; }
     mats.set(q.id, { m, bend: isLimb(q.slot) || q.bend ? q.bend + d.bend + (f && 'part' in f ? 0 : r.bend) : 0, dir: q.slot === 'tail' || q.slot === 'head' || q.slot.startsWith('ear') ? -1 : 1, sprite: q.hidden ? undefined : partSprite(cat, q, res, frame.shut, frame.mouth) });
   }

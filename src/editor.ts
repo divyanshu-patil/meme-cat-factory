@@ -1,10 +1,11 @@
 // Editor state: the open project, undo history, selection and the play clock.
 import { useSyncExternalStore } from 'react';
 import { addAsset, artVersion, facesOf, onArt, saveProject, touchRecent, viewsOf } from './library.ts';
+import { type Eyes, type Face, type View, plainEyes } from './art/cats.ts';
 import { isReal } from './art/real.ts';
 import type { Sel } from './render.ts';
 import { FULL } from './render.ts';
-import { type Cat, type Item, type LowRes, type Moment, type Part, type Project, type Prop, type Xf, FRAME_SECS, blankProject, lengthOf, makeBlur, makeCat, makeLowRes, makeProp, newFrame, pin, propAt, recast, restOrder, setKey, shotAt, showFrame, snapshot, startOf, tween, uid } from './scene.ts';
+import { type Cat, type Item, type LowRes, type Change, type Moment, type Part, type Project, type Prop, type Xf, FRAME_SECS, addChange, blankProject, lengthOf, makeBlur, makeCat, makeLowRes, makeProp, newFrame, now, pin, propAt, ruling, recast, restOrder, setKey, shotAt, showFrame, snapshot, startOf, tween, uid } from './scene.ts';
 
 export interface State { project: Project; sel: Sel | null; time: number; playing: boolean; past: Project[]; future: Project[]; saved: 'saved' | 'saving' | 'failed'; note: { text: string; bad?: boolean; id: number } | null }
 let state: State = { project: blankProject(), sel: null, time: 0, playing: false, past: [], future: [], saved: 'saved', note: null };
@@ -58,7 +59,11 @@ export const activeCat = (p: Project, s: Sel | null): Cat | undefined => { const
 export const heldBy = (p: Project, cat: Cat) => p.items.filter((i): i is Prop => i.type === 'prop' && i.attach?.cat === cat.id);
 export const catIn = (p: Project, id: string) => p.items.find((i): i is Cat => i.id === id && i.type === 'cat')!;
 /** Paused, the canvas shows the posed cat; motions only show while playing or scrubbing. */
-export const moment = (s: State = state): Moment => ({ t: s.time, res: FULL, still: !(s.project.animated || (s.project.filmed && s.playing)) });
+export const moment = (s: State = state): Moment => ({ t: s.time, res: FULL, calm: !s.playing, still: !(s.project.animated || (s.project.filmed && s.playing)) });
+/** The project with every change that has happened by the playhead, for panels that show how things are now. While playing they keep still. */
+export function useSeen(): Project {
+  const p = useEditor((s) => s.project), n = useEditor((s) => (s.playing || !s.project.animated ? 0 : s.project.items.reduce((k, i) => k + (i.changes?.filter((c) => c.t <= s.time + 1e-6).length ?? 0), 0))); return n ? now(p, moment())[0] : p;
+}
 
 /** Moves the selection. In a scene with keyframes this updates the keyframe under the playhead. */
 export function move(s: Sel, patch: Partial<Xf>, as: string) {
@@ -67,6 +72,17 @@ export function move(s: Sel, patch: Partial<Xf>, as: string) {
     if (p.animated && o.keys?.length) { const now = { ...tween(o, state.time, p.duration, p.loop), ...patch }; if ('flip' in patch) o.flip = patch.flip; setKey(o, snapshot(now, state.time)); } else Object.assign(o, patch);
   }, as);
 }
+/** Sets a face, a head turn or words where they are showing: on the change that is ruling at the playhead, otherwise on the object itself. */
+export function alter(id: string, { face, eyes, look, text }: { face?: Face; eyes?: Eyes; look?: View | null; text?: string }, as = '') {
+  edit((p) => {
+    const i = p.items.find((o) => o.id === id)!, at = (k: 'face' | 'look' | 'text') => (p.animated ? ruling(i, state.time, k) : undefined);
+    if (i.type === 'cat' && (face || eyes)) { const c = at('face'); if (c) Object.assign(c, { face: face ?? c.face, eyes }); else { if (face) i.face = face; i.eyes = eyes ?? plainEyes(i.eyes); } }
+    if (i.type === 'cat' && look !== undefined) { const c = at('look'); if (c) c.look = look; else if (look) i.look = look; else delete i.look; }
+    if (text !== undefined && i.type !== 'cat' && i.type !== 'lowres') (at('text') ?? i).text = text;
+  }, as && as + id);
+}
+/** Makes something happen at the playhead. */
+export const changeHere = (id: string, what: Omit<Change, 't'>) => { if (state.playing) set({ playing: false }); edit((p) => addChange(p.items.find((i) => i.id === id)!, state.time, what)); };
 /** Position as currently shown, keyframes included. */
 export const shown = (p: Project, s: Sel): Xf | undefined => { const o = target(p, s); return o && (p.animated ? tween(o, state.time, p.duration, p.loop) : o); };
 

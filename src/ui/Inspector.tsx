@@ -1,13 +1,16 @@
 import { Fragment, type ReactNode, useState } from 'react';
-import { type View, VIEWS } from '../art/cats.ts';
+import { OWN, type View, VIEWS, mouthOf } from '../art/cats.ts';
+import { earsOf, specOf } from '../art/features.ts';
 import { propById } from '../art/props.ts';
 import { isReal } from '../art/real.ts';
-import { activeCat, addFx, arrange, canReorder, catIn, duplicate, edit, endEdit, flag, get, guard, holderOf, isLow, itemOf, lowLayer, move, partOf, remove, reorder, set, setLow, setReach, shown, target, turn, useArt, useEditor } from '../editor.ts';
+import { activeCat, addFx, alter, arrange, canReorder, catIn, duplicate, edit, endEdit, flag, get, guard, holderOf, isLow, itemOf, lowLayer, move, partOf, remove, reorder, set, setLow, setReach, shown, target, turn, useArt, useEditor, useSeen } from '../editor.ts';
 import { addAsset, facesOf, lib, viewsOf } from '../library.ts';
 import { type Sel, paintKey, propPaintKey } from '../render.ts';
-import { type Caption, type Cat, type Item, type LowRes, type Part, type Project, type Figure, type Prop, BODY, CRUNCHES, EYES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, facing, isLimb, xf } from '../scene.ts';
+import { type Caption, type Cat, type Item, type LowRes, type Part, type Project, type Figure, type Prop, BODY, CRUNCHES, EYES, FACE_NAMES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, facing, isLimb, xf } from '../scene.ts';
 import { Choice, Color, Icon, IconButton, Section, Slider, Splitter, Toggle, degrees, pickFiles, pixels } from './bits.tsx';
 import { HeadAngles, PartArt, importPart } from './Parts.tsx';
+import { Changes } from './Changes.tsx';
+import { saveFace } from './Shelf.tsx';
 import { attachTo, nameOfProp } from './Stage.tsx';
 import type { RetouchTool } from './Retouch.tsx';
 
@@ -42,7 +45,7 @@ function Place({ sel, scale = [0.1, 3], spin = true }: { sel: Sel; scale?: [numb
 function CatPanel({ cat, sel, onImport, onSaveHint }: { cat: Cat; sel: Sel; onImport: (o: { pack?: string; head?: boolean }) => void; onSaveHint: ReactNode }) {
   const up = (what: string, f: (c: Cat) => void) => edit((p) => f(catIn(p, cat.id)), what + cat.id), b = cat.body, views = viewsOf(cat.char), faces = facesOf(cat.char, facing(cat, 'head')), drawn = faces.has('blink');
   const body = (k: keyof Cat['body'], label: string, min: number, max: number) => <Slider label={label} value={b[k]} min={min} max={max} neutral={1} onChange={(v) => up('b' + k, (c) => { c.body[k] = v; })} onDone={endEdit} />;
-  const eyes = (k: keyof Cat['eyes'], label: string, min: number, max: number, neutral: number) => <Slider label={label} value={cat.eyes[k]} min={min} max={max} neutral={neutral} onChange={(v) => up('e' + k, (c) => { c.eyes[k] = v; })} onDone={endEdit} />;
+  const eyes = (k: keyof Cat['eyes'], label: string, min: number, max: number, neutral?: number, value = cat.eyes[k]!) => <Slider label={label} value={value} min={min} max={max} neutral={neutral} onChange={(v) => alter(cat.id, { eyes: { ...cat.eyes, [k]: v } }, 'e' + k)} onDone={endEdit} />, F = specOf(cat.face), lips = mouthOf(cat.face, cat.eyes);
   return <>
     <Section title="Angle">
       <div className="views">{(Object.keys(VIEWS) as View[]).map((v) => <button key={v} type="button" aria-pressed={v === cat.view} disabled={!views.includes(v)} title={views.includes(v) ? VIEW_NAMES[v] : `${VIEW_NAMES[v]}: no artwork for this angle yet`} onClick={() => up('view', (c) => { turn(c, v); if (v !== 'rear' && !facesOf(c.char, v).has(c.face)) c.face = 'blank'; })}><Facing view={v} /><span>{VIEW_NAMES[v]}</span></button>)}</div>
@@ -55,8 +58,11 @@ function CatPanel({ cat, sel, onImport, onSaveHint }: { cat: Cat; sel: Sel; onIm
       <TailCurve cat={cat} />
       <button type="button" onClick={() => edit((p) => { const c = catIn(p, cat.id); for (const q of c.parts) if (!q.locked) Object.assign(q, { x: 0, y: 0, rot: 0, sx: 1, sy: 1, bend: 0, flip: false }); c.lean = xf(); delete c.pose; })}>Reset pose</button>
     </Section>
-    {drawn && facing(cat, 'head') !== 'rear' && <Section title="Eyes" side={<button type="button" className="link" onClick={() => up('eyes', (c) => { c.eyes = { ...EYES }; })}>Reset</button>}>
+    {drawn && facing(cat, 'head') !== 'rear' && <Section title="Face" side={<button type="button" className="link" onClick={() => alter(cat.id, { eyes: { ...EYES } })}>Reset</button>}>
+      {eyes('open', 'Mouth open', 0, 1, undefined, lips.open)}{eyes('smile', 'Frown or smile', -1, 1, undefined, lips.smile)}
+      {eyes('lid', 'Droopy eyelids', 0, 1, undefined, cat.eyes.lid ?? (F.shut ? 1 : F.lid ?? 0))}{eyes('slant', 'Angry or sad eyes', -0.8, 0.8, undefined, cat.eyes.slant ?? F.slant ?? 0)}{isReal(cat.char) && eyes('ears', 'Ears back', -0.4, 1, undefined, earsOf(cat.face, cat.eyes))}
       {eyes('size', 'Eye size', 0.5, 1.6, 1)}{eyes('pupil', 'Pupil size', 0.2, 1.3, 1)}{eyes('gazeX', 'Look left or right', -1, 1, 0)}{eyes('gazeY', 'Look up or down', -1, 1, 0)}{eyes('cross', 'Cross-eyed', -1, 1, 0)}
+      <div className="row">{OWN.some((k) => cat.eyes[k] !== undefined) && <button type="button" onClick={() => alter(cat.id, { face: cat.face })}>Back to {FACE_NAMES[cat.face].toLowerCase()}</button>}<button type="button" onClick={() => saveFace(cat)}>Save this expression</button></div>
     </Section>}
     {onSaveHint}
   </>;
@@ -93,7 +99,7 @@ function PropPanel({ prop, sel, project }: { prop: Prop; sel: Sel; project: Proj
     <Section title={nameOfProp(prop.asset, prop.name)}>
       <Place sel={sel} scale={[0.05, 3]} />
       {(spec?.color || !spec) && <div className="row"><Color label={spec ? 'Colour' : 'Tint'} value={prop.color ?? '#f4799a'} onChange={(v) => up((q) => { q.color = v; }, 'color')} />{!spec && prop.color && <button type="button" className="link" onClick={() => up((q) => { delete q.color; })}>Remove tint</button>}</div>}
-      {spec?.label && <label className="field"><span>Words on it</span><textarea rows={2} value={prop.text ?? ''} onChange={(e) => up((q) => { q.text = e.target.value; }, 'text')} /></label>}
+      {spec?.label && <label className="field"><span>Words on it</span><textarea rows={2} value={prop.text ?? ''} onChange={(e) => alter(prop.id, { text: e.target.value }, 'text')} /></label>}
       {prop.paint?.[key] && <button type="button" onClick={() => up((q) => { delete q.paint![key]; })}>Undo retouching</button>}
     </Section>
     <Section title="Attached to">
@@ -111,7 +117,7 @@ function TextPanel({ text, sel }: { text: Caption; sel: Sel }) {
   const up = (f: (q: Caption) => void, what = '') => edit((p) => f(p.items.find((i) => i.id === text.id) as Caption), what && what + text.id);
   return (
     <Section title="Caption">
-      <label className="field"><span className="sr">Words</span><textarea rows={3} value={text.text} onChange={(e) => up((q) => { q.text = e.target.value; }, 'text')} /></label>
+      <label className="field"><span className="sr">Words</span><textarea rows={3} value={text.text} onChange={(e) => alter(text.id, { text: e.target.value }, 'text')} /></label>
       <div className="presets">{Object.entries(TEXT_STYLES).map(([name, st]) => <button key={name} type="button" onClick={() => up((q) => Object.assign(q, st))}>{name}</button>)}</div>
       <label className="field"><span>Font</span><select value={text.font} onChange={(e) => up((q) => { q.font = e.target.value; })}>{FONTS.map((f) => <option key={f}>{f}</option>)}</select></label>
       <Slider label="Text size" value={text.size} min={16} max={320} step={1} show={pixels} onChange={(v) => up((q) => { q.size = v; }, 'fs')} onDone={endEdit} />
@@ -130,7 +136,7 @@ function ShapePanel({ shape, sel }: { shape: Figure; sel: Sel }) {
   const up = (f: (q: Figure) => void, what = '') => edit((p) => f(p.items.find((i) => i.id === shape.id) as Figure), what && what + shape.id), line = shape.kind === 'line' || shape.kind === 'arrow';
   return (
     <Section title={SHAPE_NAMES[shape.kind]}>
-      {!line && <label className="field"><span>Words inside</span><textarea rows={2} value={shape.text ?? ''} onChange={(e) => up((q) => { q.text = e.target.value; }, 'text')} /></label>}
+      {!line && <label className="field"><span>Words inside</span><textarea rows={2} value={shape.text ?? ''} onChange={(e) => alter(shape.id, { text: e.target.value }, 'text')} /></label>}
       {!line && <div className="row"><Toggle label="Fill" on={!!shape.fill} onChange={(v) => up((q) => { q.fill = v ? '#221b31' : undefined; })} />{shape.fill && <Color label="Fill" value={shape.fill} onChange={(v) => up((q) => { q.fill = v; }, 'f')} />}<Color label="Words" value={shape.textColor} onChange={(v) => up((q) => { q.textColor = v; }, 'tc')} /></div>}
       <div className="row"><Color label={line ? 'Colour' : 'Outline'} value={shape.stroke} onChange={(v) => up((q) => { q.stroke = v; }, 'st')} /></div>
       <Slider label={line ? 'Thickness' : 'Outline width'} value={shape.strokeW} min={line ? 2 : 0} max={60} step={1} show={pixels} onChange={(v) => up((q) => { q.strokeW = v; }, 'sw')} onDone={endEdit} />
@@ -226,12 +232,13 @@ function Row({ name, sel, o, nested }: { name: string; sel: Sel; o: Part | Item;
 }
 
 export function Inspector({ onImport, retouch, saveCat, layers, onLayers }: { layers: number; onLayers: (n: number) => void; onImport: (o: { pack?: string; head?: boolean }) => void; retouch: (t: RetouchTool) => void; saveCat?: ReactNode }) {
-  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), item = itemOf(project, sel), part = partOf(item, sel); useArt();
+  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), item = itemOf(useSeen(), sel), part = partOf(item, sel); useArt();
   return (
     <aside className="inspector" aria-label="Settings for the selection">
       <div className="settings">
       {sel && item && <Actions sel={sel} />}
       {item && <fieldset disabled={!!target(project, sel!)?.locked} className="plain">
+        {project.animated && !part && item.type !== 'lowres' && <Changes item={itemOf(project, sel) ?? item} />}
         {item.type === 'cat' && !part && <CatPanel key={item.id} cat={item} sel={sel!} onImport={onImport} onSaveHint={saveCat} />}
         {item.type === 'cat' && part && <PartPanel key={part.id} cat={item} part={part} sel={sel!} onImport={onImport} />}
         {item.type === 'prop' && <PropPanel key={item.id} prop={item} sel={sel!} project={project} />}

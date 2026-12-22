@@ -53,7 +53,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           {format === 'jpg' && <Slider label="JPG quality" value={quality} min={0.01} max={1} onChange={(v) => put({ quality: v })} />}
           {solid && <Color label={`${format.toUpperCase()} can’t be transparent, so fill with`} value={matte} onChange={(v) => put({ matte: v })} />}
           <LowResLayer project={project} />
-          {moving && !project.filmed && !project.items.some((i) => i.motions?.length || i.keys?.length || (i.type === 'cat' && i.parts.some((q) => q.keys))) && <p className="note">Nothing moves in this scene yet. Add a motion first, or export a PNG.</p>}
+          {moving && !project.filmed && !project.items.some((i) => i.motions?.length || i.keys?.length || i.changes?.length || (i.type === 'cat' && i.parts.some((q) => q.keys))) && <p className="note">Nothing moves in this scene yet. Add a motion first, or export a PNG.</p>}
           {progress !== null ? <div className="row"><progress value={progress} max={1} aria-label="Export progress" /><button type="button" onClick={() => stop.current?.abort(new DOMException('Cancelled', 'AbortError'))}>Cancel</button></div>
             : <div className="row"><button type="button" className="primary" onClick={() => { endEdit(); void run(); }}>Export {format.toUpperCase()}</button>{!moving && <button type="button" onClick={copy}>Copy picture</button>}</div>}
         </div>

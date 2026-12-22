@@ -22,7 +22,7 @@ export function MotionBar() {
   const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), playing = useEditor((s) => s.playing), time = useEditor((s) => s.time), track = useRef<HTMLDivElement>(null); useArt();
   const { duration, loop } = project, picked = itemOf(project, sel), item = picked?.type === 'prop' && picked.attach ? project.items.find((i) => i.id === picked.attach!.cat) : picked?.type === 'lowres' ? undefined : picked, o = sel ? target(project, sel) : undefined, keys = o?.keys ?? [];
   const up = (f: (i: Item) => void, tag = '') => item && edit((p) => f(p.items.find((i) => i.id === item.id)!), tag && tag + item.id), motions: Motion[] = item?.motions ?? [];
-  const seek = (e: React.PointerEvent) => { const r = track.current!.getBoundingClientRect(), t = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * duration, near = keys.find((k) => Math.abs(k.t - t) < (duration * 7) / r.width); set({ time: near ? near.t : t, playing: false }); };
+  const seek = (e: React.PointerEvent) => { const r = track.current!.getBoundingClientRect(), t = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * duration, near = [...keys, ...(picked?.changes ?? [])].find((k) => Math.abs(k.t - t) < (duration * 7) / r.width); set({ time: near ? near.t : t, playing: false }); };
   const here = keys.find((k) => Math.abs(k.t - time) < 0.04), who = picked && (partOf(picked, sel) ? SLOT_NAMES[partOf(picked, sel)!.slot] : labelOf(picked));
   return (
     <section className="motion" aria-label="Animation">
@@ -38,6 +38,7 @@ export function MotionBar() {
         <div ref={track} className="track" role="slider" tabIndex={0} aria-label="Playhead" aria-valuemin={0} aria-valuemax={duration} aria-valuenow={+time.toFixed(2)} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); seek(e); }} onPointerMove={(e) => e.buttons === 1 && seek(e)} onKeyDown={(e) => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { e.preventDefault(); e.stopPropagation(); set({ playing: false, time: Math.min(duration, Math.max(0, time + d / 12)) }); } }}>
           {Array.from({ length: Math.floor(duration) + 1 }, (_, s) => <i key={s} style={{ left: `${(s / duration) * 100}%` }}><span>{s}s</span></i>)}
           {keys.filter((k) => k.t <= duration + 0.001).map((k) => <b key={k.t} className={k === here ? 'on' : ''} style={{ left: `${(k.t / duration) * 100}%` }} />)}
+          {picked && !partOf(picked, sel) && picked.changes?.filter((c) => c.t <= duration + 0.001).map((c) => <u key={c.t} className={Math.abs(c.t - time) < 0.04 ? 'on' : ''} style={{ left: `${(c.t / duration) * 100}%` }} />)}
           <em style={{ left: `${(time / duration) * 100}%` }} />
         </div>
         <div className="time-tools">

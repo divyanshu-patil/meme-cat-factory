@@ -1,6 +1,6 @@
 import { HEAD_SLOTS, type Slot, type View, onHead } from '../art/cats.ts';
 import { PATCH, REAL, artId, baseOf, cutOfArt, isReal, realPart } from '../art/real.ts';
-import { activeCat, addPicture, addProp, catIn, edit, get, guard, say, useEditor } from '../editor.ts';
+import { activeCat, addPicture, addProp, alter, catIn, edit, endEdit, get, guard, say, useEditor } from '../editor.ts';
 import { addAsset, facesOf, picture, tight, viewsOf } from '../library.ts';
 import { FULL, paintKey, partSprite, settle } from '../render.ts';
 import { type Cat, type Item, type Part, VIEW_NAMES, catName, facing, makeCat, propAt } from '../scene.ts';
@@ -48,7 +48,7 @@ export function HeadAngles({ cat }: { cat: Cat }) {
   const views = viewsOf(cat.char), now = facing(cat, 'head'), key = JSON.stringify([cat.char, cat.face, cat.eyes, cat.body.head, cat.parts.filter((q) => q.slot === 'head' || onHead(q.slot))]);
   return <ul className="cards parts">{VIEW_ORDER.filter((v) => views.includes(v)).map((v) => (
     <li key={v} className={`card${v === now ? ' on' : ''}`}>
-      <button type="button" className="card-main" aria-pressed={v === now} onClick={() => edit((p) => { const c = catIn(p, cat.id); if (v === c.view) delete c.look; else c.look = v; if (v !== 'rear' && !facesOf(c.char, v).has(c.face)) c.face = 'blank'; })}><Thumb make={() => [{ ...some(cat, HEAD), look: v }]} id={v + key} crop={HEAD_CROP} /><span>{VIEW_NAMES[v]}</span></button>
+      <button type="button" className="card-main" aria-pressed={v === now} onClick={() => { alter(cat.id, { look: v === cat.view ? null : v }, 'look'); if (v !== 'rear' && !facesOf(cat.char, v).has(cat.face)) alter(cat.id, { face: 'blank' }, 'look'); endEdit(); }}><Thumb make={() => [{ ...some(cat, HEAD), look: v }]} id={v + key} crop={HEAD_CROP} /><span>{VIEW_NAMES[v]}</span></button>
       <span className="card-tools"><IconButton icon="plus" label={`Add this head, ${VIEW_NAMES[v].toLowerCase()}, as one picture`} onClick={() => guard(addGroup({ ...cat, look: v }, HEAD, `${catName(cat.char) ?? 'Cat'} head`))} /></span>
     </li>))}</ul>;
 }

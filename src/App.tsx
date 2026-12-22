@@ -4,6 +4,7 @@ import { bundle, listProjects, removeProject, unbundle } from './library.ts';
 import { type Project, TEXT_STYLES, blankProject, canvases, clampSize, lengthOf, makeShape, makeText, uid } from './scene.ts';
 import { Dialog, Icon, IconButton, type IconName, Shortcuts, Splitter, download, pickFiles, typeWords } from './ui/bits.tsx';
 import { ExportDialog, fileName } from './ui/ExportDialog.tsx';
+import { changeSel } from './ui/Changes.tsx';
 import { Frames } from './ui/Frames.tsx';
 import { Inspector, labelOf } from './ui/Inspector.tsx';
 import { FIELD, type Group, type Row, press, show, withKey } from './ui/keys.ts';
@@ -65,7 +66,7 @@ export function App() {
       ['ArrowLeft', 'Nudge', () => nudge(-1, 0), '← ↑ ↓ →'], ['ArrowRight', '', () => nudge(1, 0)], ['ArrowUp', '', () => nudge(0, -1)], ['ArrowDown', '', () => nudge(0, 1)], ['Shift+ArrowLeft', 'Nudge further', () => nudge(-10, 0), show('Shift+') + ' ← ↑ ↓ →'], ['Shift+ArrowRight', '', () => nudge(10, 0)], ['Shift+ArrowUp', '', () => nudge(0, -10)], ['Shift+ArrowDown', '', () => nudge(0, 10)],
       ['H', 'Hide or show', () => { const { sel: s } = get(); if (s) flag(s, 'hidden'); }], ['Shift+H', 'Flip', () => onLayer((s) => move(s, { flip: !shown(get().project, s)!.flip }, ''), true)], ['Shift+L', 'Lock or unlock', () => { const { sel: s } = get(); if (s) flag(s, 'locked'); }]]],
     ['View', [['+ =', 'Zoom in', () => camera.zoom(1.25)], ['-', 'Zoom out', () => camera.zoom(1 / 1.25)], ['0', 'Fit to window', () => camera.fit()], ['1', 'Actual size', () => camera.actual()], ['', 'Move around', undefined, 'Hold Space and drag'], ['G', 'Guides', toggleGuides], ['\\', 'Open or close the library', library], ['/', 'Search the library', search]]],
-    ['Meme', [['Mod+Enter', 'Preview', () => setDialog({ kind: 'preview' })], ['Mod+E', 'Export', toExport], ['Mod+O', 'Your memes', () => setDialog({ kind: 'projects' })], ['Mod+S', 'Save now', () => guard(saveNow().then(() => say('Saved')))], ['', 'Play or pause', undefined, 'Space'], ['K', 'Add a keyframe', addKey], ['N', 'Duplicate as the next frame', addFrame], ['.', 'Next frame', () => stepFrame(1)], [',', 'Frame before', () => stepFrame(-1)], ['?', 'This list', () => setDialog({ kind: 'keys' })]]],
+    ['Meme', [['Mod+Enter', 'Preview', () => setDialog({ kind: 'preview' })], ['Mod+E', 'Export', toExport], ['Mod+O', 'Your memes', () => setDialog({ kind: 'projects' })], ['Mod+S', 'Save now', () => guard(saveNow().then(() => say('Saved')))], ['', 'Play or pause', undefined, 'Space'], ['K', 'Add a keyframe', addKey], ['X', 'Change the face or words from here on', changeSel], ['N', 'Duplicate as the next frame', addFrame], ['.', 'Next frame', () => stepFrame(1)], [',', 'Frame before', () => stepFrame(-1)], ['?', 'This list', () => setDialog({ kind: 'keys' })]]],
   ];
   return (
     <div className={`app${project.animated || project.filmed ? ' animated' : ''}`} style={{ '--shelf': `${panes.open ? panes.shelf : 0}px`, '--inspector': `${panes.inspector}px` } as React.CSSProperties}>

@@ -1,5 +1,5 @@
 // Everything the creator owns, kept in IndexedDB: artwork, cat packs, poses, characters, templates, projects.
-import { type Face, type Slot, type View, CATS, VIEWS, catById, onHead } from './art/cats.ts';
+import { type Eyes, type Face, type Slot, type View, CATS, VIEWS, catById, onHead } from './art/cats.ts';
 import { type Cut, BASES, REAL, UP, cutOfArt, isReal, realPart, upright } from './art/real.ts';
 import { type Cat, type Item, type Pose, type Project, canvases, catName, upgrade } from './scene.ts';
 import { alphaMask, bounds } from './pixels.ts';
@@ -12,6 +12,8 @@ export interface Sheet { asset: string; gap: number; /** colour tolerance when a
 export interface Pack { id: string; name: string; base?: string; sheets: Sheet[]; parts: PackPart[] }
 export interface Preset { id: string; name: string; cat: Cat; extras: Project['items']; v?: number }
 export interface SavedTemplate { id: string; name: string; project: Project }
+/** An expression the creator made with the sliders */
+export interface OwnFace { id: string; name: string; face: Face; eyes: Eyes }
 export interface Prefs { favs: string[]; recent: string[] }
 
 // ---------- database ----------
@@ -23,7 +25,7 @@ const del = (key: string) => run('readwrite', (s) => s.delete(key));
 const all = <T,>(prefix: string) => run('readonly', (s) => s.getAll(IDBKeyRange.bound(prefix + ':', prefix + ':\uffff'))) as Promise<T[]>;
 
 export const lib = {
-  assets: new Map<string, Asset>(), packs: new Map<string, Pack>(), poses: [] as Pose[], presets: [] as Preset[], templates: [] as SavedTemplate[],
+  assets: new Map<string, Asset>(), packs: new Map<string, Pack>(), poses: [] as Pose[], presets: [] as Preset[], templates: [] as SavedTemplate[], faces: [] as OwnFace[],
   prefs: { favs: [], recent: [] } as Prefs,
 };
 let listeners: (() => void)[] = [], version = 0;
@@ -34,8 +36,8 @@ let queued = false;
 export const artChanged = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; version++; listeners.forEach((f) => f()); }); };
 
 export async function openLibrary() {
-  const [assets, packs, poses, presets, templates, prefs, projects] = await Promise.all([all<Asset>('asset'), all<Pack>('pack'), all<Pose>('pose'), all<Preset>('preset'), all<SavedTemplate>('template'), run('readonly', (s) => s.get('prefs')) as Promise<Prefs | undefined>, all<Project>('project')]);
-  Object.assign(lib, { poses, presets, templates }); if (prefs) lib.prefs = prefs;
+  const [faces, assets, packs, poses, presets, templates, prefs, projects] = await Promise.all([all<OwnFace>('face'), all<Asset>('asset'), all<Pack>('pack'), all<Pose>('pose'), all<Preset>('preset'), all<SavedTemplate>('template'), run('readonly', (s) => s.get('prefs')) as Promise<Prefs | undefined>, all<Project>('project')]);
+  Object.assign(lib, { faces, poses, presets, templates }); if (prefs) lib.prefs = prefs;
   for (const p of packs) { lib.packs.set(p.id, p); if (p.base) BASES.set(p.id, p.base); } for (const t of templates) upgrade(t.project); for (const t of presets) upgrade({ v: t.v, items: [t.cat] } as unknown as Project);
   const used = JSON.stringify([projects, presets, templates]); // retouch leftovers that nothing points at any more
   for (const a of assets) if (a.kind === 'paint' && !used.includes(a.id)) void del('asset:' + a.id); else lib.assets.set(a.id, a);
@@ -49,8 +51,8 @@ export async function addAsset(blob: Blob, name: string, kind: Asset['kind'], id
 export const removeAsset = async (id: string) => { lib.assets.delete(id); images.delete(id); await del('asset:' + id); artChanged(); };
 export const savePack = async (p: Pack) => { lib.packs.set(p.id, p); if (p.base) BASES.set(p.id, p.base); await put('pack:' + p.id, p); artChanged(); };
 export const removePack = async (id: string) => { lib.packs.delete(id); await del('pack:' + id); artChanged(); };
-type Listed = { pose: Pose; preset: Preset; template: SavedTemplate };
-const listOf = { pose: 'poses', preset: 'presets', template: 'templates' } as const;
+type Listed = { pose: Pose; preset: Preset; template: SavedTemplate; face: OwnFace };
+const listOf = { pose: 'poses', preset: 'presets', template: 'templates', face: 'faces' } as const;
 export async function saveTo<K extends keyof Listed>(kind: K, v: Listed[K]) { const l = lib[listOf[kind]] as Listed[K][], i = l.findIndex((o) => o.id === v.id); if (i < 0) l.push(v); else l[i] = v; await put(`${kind}:${v.id}`, v); artChanged(); }
 export async function removeFrom(kind: keyof Listed, id: string) { const l = lib[listOf[kind]] as { id: string }[]; l.splice(l.findIndex((o) => o.id === id), 1); await del(`${kind}:${id}`); artChanged(); }
 export const savePrefs = () => { artChanged(); return put('prefs', lib.prefs); };
@@ -129,7 +131,7 @@ export async function unbundle(file: Blob): Promise<Project> {
   const p = b?.project, num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   if (b?.format !== 'meme-cat-factory' || !p || !Array.isArray(p.items) || !num(p.w) || !num(p.h) || p.w > 4096 || p.h > 4096 || p.w < 1 || p.h < 1 || !num(p.duration) || !p.bg || !p.shadow) throw new Error('That file is not a Meme Cat Factory project.');
   if (p.frames && (!Array.isArray(p.frames) || !p.frames.every((f) => typeof f?.id === 'string' && num(f.secs) && f.secs > 0 && Array.isArray(f.items) && f.bg))) throw new Error('This project file is damaged: some of its frames can’t be read.');
-  if (!p.items.concat(p.frames?.flatMap((f) => f.items) ?? []).every((i: Item) => ['cat', 'prop', 'text', 'shape', 'lowres'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy, ...(i.type === 'lowres' ? [i.detail, i.jpeg, i.fry, i.colors, i.noise, i.blur ?? 1] : [])].every(num) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
+  if (!p.items.concat(p.frames?.flatMap((f) => f.items) ?? []).every((i: Item) => ['cat', 'prop', 'text', 'shape', 'lowres'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy, ...(i.type === 'lowres' ? [i.detail, i.jpeg, i.fry, i.colors, i.noise, i.blur ?? 1] : [])].every(num) && (!i.changes || (Array.isArray(i.changes) && i.changes.every((c) => num(c?.t)))) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
   for (const a of b.assets ?? []) if (!lib.assets.has(a.id) && /^data:image\/(png|jpeg|webp|gif);base64,/.test(a.data)) await addAsset(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
   for (const k of b.packs ?? []) if (!lib.packs.has(k.id) && Array.isArray(k.parts)) await savePack(k);
   return upgrade(p);

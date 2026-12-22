@@ -1,6 +1,6 @@
 // Expressions for the photoreal cats, made by moving the real pixels: eyelids uncover the fur beneath, pupils and lips are reshaped in place.
 import type { Pixels } from '../pixels.ts';
-import { type Eyes, FACES, type Face, type View } from './cats.ts';
+import { type Eyes, FACES, type Face, type View, lidded } from './cats.ts';
 import { UP } from './real.ts';
 const { abs, atan2, cos, exp, floor, hypot, max, min, sin } = Math;
 type RGB = [number, number, number];
@@ -9,7 +9,9 @@ interface Spec { lid?: number; lid2?: number; slant?: number; pup?: number; slit
 const MOUTHS = { w: {}, grin: { lift: [11, 11], open: 13, wide: 0.86 }, open: { lift: [2, 2], open: 24, wide: 0.82 }, frown: { lift: [-7, -7] }, fang: { lift: [-5, -5], open: 9, wide: 0.9, teeth: 1 }, wobble: { lift: [3, 3], wobble: 2.4 }, skew: { lift: [10, -5] }, o: { lift: [-3, -3], open: 25, wide: 0.6 }, flat: { lift: [7, 7] } } as Record<string, { lift?: [number, number]; open?: number; wide?: number; wobble?: number; teeth?: number }>;
 /** Degrees each ear turns away from the head. */
 const EARS: Partial<Record<Face, [number, number]>> = { sad: [26, 26], angry: [34, 34], embarrassed: [18, 18], sleepy: [14, 14], bored: [10, 10], confused: [24, -4], shocked: [-8, -8], asleep: [12, 12] };
-export const earTurn = (face: Face, slot: string, side: boolean) => (side ? 0.45 : 1) * (slot === 'earL' ? -(EARS[face]?.[0] ?? 0) : (EARS[face]?.[1] ?? 0));
+const FLAT = 34;
+export const earTurn = (face: Face, slot: string, side: boolean, own?: number) => { const k = own === undefined ? EARS[face] : [own * FLAT, own * FLAT]; return (side ? 0.45 : 1) * (slot === 'earL' ? -(k?.[0] ?? 0) : (k?.[1] ?? 0)); };
+export const earsOf = (face: Face, o: Eyes) => o.ears ?? ((EARS[face]?.[0] ?? 0) + (EARS[face]?.[1] ?? 0)) / 2 / FLAT;
 export const specOf = (f: Face) => FACES[f] as Spec;
 
 const smooth = (a: number, b: number, v: number) => { const t = min(1, max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -24,7 +26,7 @@ const over = (p: number[], c: RGB, a: number) => { const A = a * 255, k = A / (A
 const PUPIL = 0.64;
 export interface EyeBox { x: number; y: number; rx: number; ry: number; side: -1 | 1; lash: RGB }
 export function paintEye(src: Pixels, e: EyeBox, face: Face, o: Eyes, blink: boolean): Pixels {
-  const F = specOf(face), { width: w, height: h } = src, out = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }, p = [0, 0, 0, 0], shut = F.shut ?? (blink ? 'down' : undefined), s = e.side;
+  const F = lidded(specOf(face), o), { width: w, height: h } = src, out = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }, p = [0, 0, 0, 0], shut = F.shut ?? (blink ? 'down' : undefined), s = e.side;
   const lid = (s > 0 ? F.lid2 ?? F.lid : F.lid) ?? 0, drop = -1.12 + lid * 1.75, pup = PUPIL * min(1.3, max(0.16, o.pupil * (F.pup && face !== 'blank' ? F.pup / 0.8 : 1))), gx = ((F.gx ?? 0) + o.gazeX - s * o.cross) * 0.3, gy = ((F.gy ?? 0) + o.gazeY) * 0.3;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     let u = (x - e.x) / e.rx, v = (y - e.y) / e.ry; const r = hypot(u, v);
@@ -54,8 +56,8 @@ export function paintEye(src: Pixels, e: EyeBox, face: Face, o: Eyes, blink: boo
 const LIPS: Record<View, [number, number, number, number] | null> = { front: [0, 9, 23, 23], 'front-left': [-12, 9, 13, 28], 'front-right': [14, 9, 25, 14], left: [-15, 10, 4, 14], right: [15, 10, 14, 4], rear: null };
 /** Extra room below the muzzle for an open mouth, in picture pixels. */
 export const JAW = 30 * UP;
-export function paintMouth(src: Pixels, px: number, py: number, view: View, face: Face, meow: boolean): Pixels {
-  const L = LIPS[view], M = MOUTHS[meow ? 'open' : specOf(face).m]; if (!L || !Object.keys(M).length) return src;
+export function paintMouth(src: Pixels, px: number, py: number, view: View, face: Face, meow: boolean, own?: Eyes): Pixels {
+  const L = LIPS[view], was = MOUTHS[meow ? 'open' : specOf(face).m], M = meow || !own ? was : { ...was, ...(own.open !== undefined && { open: own.open * 27, wide: was.wide ?? 0.82 }), ...(own.smile !== undefined && { lift: [own.smile * 11, own.smile * 11] as [number, number] }) }; if (!L || !Object.keys(M).length) return src;
   const [ax, ay, l, r] = L, { width: w } = src, h = src.height + JAW, out = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }, p = [0, 0, 0, 0], open = M.open ?? 0, wide = M.wide ?? 1;
   for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) {
     const x = (X - px) / UP, y = (Y - py) / UP, s = x < ax ? 0 : 1, u = abs(x - ax) / (s ? r : l), rest = ay + 11 * min(1.2, u), rise = (M.lift?.[s] ?? 0) * smooth(0.12, 1, u) * smooth(2, 1.15, u) + (M.wobble ? sin(x * 0.55) * M.wobble * smooth(1.2, 0.6, u) : 0);

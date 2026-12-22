@@ -143,7 +143,8 @@ export function partShape(cat: CatSpec, slot: Slot): Shape {
 
 // ---------- faces ----------
 type Mouth = 'w' | 'grin' | 'open' | 'frown' | 'fang' | 'wobble' | 'skew' | 'o' | 'flat';
-interface FaceSpec { lid?: number; lid2?: number; slant?: number; pup?: number; slit?: boolean; shut?: 'up' | 'down'; m: Mouth; blush?: number; wet?: boolean; gx?: number; gy?: number; big?: number }
+interface Lids { lid?: number; lid2?: number; slant?: number; shut?: 'up' | 'down' }
+interface FaceSpec extends Lids { pup?: number; slit?: boolean; m: Mouth; blush?: number; wet?: boolean; gx?: number; gy?: number; big?: number }
 // lid: 0 open to 1 shut (lid2 = viewer's right eye). slant: above 0 droops outward (sad), below 0 inward (angry).
 export const FACES = {
   blank: { pup: 0.74, m: 'w' },
@@ -159,12 +160,22 @@ export const FACES = {
 } satisfies Record<string, FaceSpec>;
 export type Face = keyof typeof FACES;
 
-export interface Eyes { size: number; pupil: number; cross: number; gazeX: number; gazeY: number }
+export interface Eyes { size: number; pupil: number; cross: number; gazeX: number; gazeY: number;
+  /** These take over from the expression where they are set. lid: 0 open to 1 shut. slant: sad above 0, angry below. open: how far the mouth is. smile: 1 up, -1 down. ears: 1 flat back. */ lid?: number; slant?: number; open?: number; smile?: number; ears?: number }
+export const OWN = ['lid', 'slant', 'open', 'smile', 'ears'] as const;
+/** The same eyes, leaving lids, brows, mouth and ears to the expression. */
+export const plainEyes = ({ size, pupil, cross, gazeX, gazeY }: Eyes): Eyes => ({ size, pupil, cross, gazeX, gazeY });
+/** An expression with the creator's own eyelids laid over it. */
+export const lidded = <T extends Lids>(F: T, o: Eyes): T => ({ ...F, ...(o.lid !== undefined && { lid: o.lid, lid2: undefined, shut: o.lid > 0.97 ? 'down' : undefined }), ...(o.slant !== undefined && { slant: o.slant }) });
 export interface EyeSpot { x: number; y: number; rx: number; ry: number }
+
+/** How open each mouth is and how far it smiles, to start the sliders from. */
+const GAPE: Record<Mouth, [open: number, smile: number]> = { w: [0, 0], grin: [0.48, 1], open: [0.88, 0.2], frown: [0, -0.65], fang: [0.33, -0.45], wobble: [0, 0.25], skew: [0, 0.2], o: [0.92, -0.25], flat: [0, 0.6] };
+export const mouthOf = (face: Face, o: Eyes) => ({ open: o.open ?? GAPE[FACES[face].m][0], smile: o.smile ?? GAPE[FACES[face].m][1] });
 
 /** Paints eyes, nose, mouth and whiskers in place on a baked head. Returns where the eyes landed. */
 export function drawFace(ctx: Ctx, cat: CatSpec, view: View, face: Face, opt: Eyes, shut: boolean, mouthOpen: boolean): EyeSpot[] {
-  const F: FaceSpec = FACES[face], yaw = VIEWS[view], cy = cos(yaw), sy = sin(yaw), sdf = partShape(cat, 'head').sdf;
+  const F: FaceSpec = lidded(FACES[face] as FaceSpec, opt), own = !mouthOpen && (opt.open !== undefined || opt.smile !== undefined), { open: gape, smile } = mouthOf(face, opt), yaw = VIEWS[view], cy = cos(yaw), sy = sin(yaw), sdf = partShape(cat, 'head').sdf;
   /** a point on the face -> where it lands in this view; k is how squarely it faces the camera */
   const at = (x: number, y: number) => {
     const Y = y + HEAD_Y; let z = 280; for (let i = 0; i < 70; i++) { const d = sdf(x, Y, z); if (d < 0.5) break; z -= max(d, 0.5); }
@@ -236,16 +247,21 @@ export function drawFace(ctx: Ctx, cat: CatSpec, view: View, face: Face, opt: Ey
   ctx.strokeStyle = muzzle[0] + muzzle[1] > 260 ? '#4a2a2c' : '#170d10'; ctx.lineWidth = 5.2;
   if (side) {
     // profile: trace the mouth along the visible side of the muzzle
-    const s = -dir, a = at(s * 4, 100), b = at(s * 26, m === 'grin' || m === 'open' ? 112 : 110), c = at(s * 52, m === 'frown' || m === 'fang' ? 122 : m === 'grin' ? 92 : 104);
+    const s = -dir, a = at(s * 4, 100), b = at(s * 26, m === 'grin' || m === 'open' ? 112 : 110), c = at(s * 52, own ? 106 - 15 * smile : m === 'frown' || m === 'fang' ? 122 : m === 'grin' ? 92 : 104), gap = own ? gape : m === 'open' || m === 'grin' || m === 'o' ? 1 : 0;
     ctx.beginPath(); ctx.moveTo(a.x - dir * 5, a.y); ctx.quadraticCurveTo(b.x, b.y + 7, c.x, c.y); ctx.stroke();
-    if (m === 'open' || m === 'grin' || m === 'o') { ctx.fillStyle = '#5d1620'; ctx.beginPath(); ctx.moveTo(a.x - dir * 5, a.y); ctx.quadraticCurveTo(b.x, b.y + 5, c.x, c.y); ctx.quadraticCurveTo(b.x, b.y + 44, a.x - dir * 14, a.y + 20); ctx.fill(); ctx.stroke(); }
+    if (gap > 0.04) { ctx.fillStyle = '#5d1620'; ctx.beginPath(); ctx.moveTo(a.x - dir * 5, a.y); ctx.quadraticCurveTo(b.x, b.y + 5, c.x, c.y); ctx.quadraticCurveTo(b.x, b.y + 5 + 39 * gap, a.x - dir * 14 * gap, a.y + 20 * gap); ctx.fill(); ctx.stroke(); }
   }
   ctx.save(); ctx.translate(np.x + (side ? dir * 3 : dir * 5), np.y + (side ? 6 : 0)); ctx.scale(side ? 0.5 : max(0.5, cy), 1);
   if (!side) {
     const Y = 37, inside = (p: Path2D) => { ctx.save(); ctx.fillStyle = '#5d1620'; ctx.fill(p); ctx.clip(p); ctx.fillStyle = '#f0808a'; ctx.beginPath(); ctx.ellipse(0, Y + 52, 27, 24, 0, 0, 7); ctx.fill(); ctx.restore(); ctx.stroke(p); };
     const fangs = (y: number) => { ctx.fillStyle = '#fffdf6'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * 13, y); ctx.lineTo(s * 18, y + 15); ctx.lineTo(s * 24, y - 1); ctx.fill(); } };
     const line = (d: string) => ctx.stroke(new Path2D(d));
-    if (m !== 'o') line(`M0 12V${Y - 4}`);
+    if (own || m !== 'o') line(`M0 12V${Y - 4}`);
+    if (own) {
+      const y = Y + 2 - smile * 10, x = 27 + 5 * smile;
+      if (gape > 0.04) { inside(new Path2D(`M${-x} ${y}Q-13 ${(y + Y) / 2 + 7} 0 ${Y - 3}Q13 ${(y + Y) / 2 + 7} ${x} ${y}C${x} ${Y + 6 + 52 * gape} ${-x} ${Y + 6 + 52 * gape} ${-x} ${y}`)); if (gape > 0.3) fangs(Y + 3); for (const s of [-1, 1]) line(`M${s * (x - 1)} ${y}Q${s * (x + 8)} ${y - 1 - smile * 3} ${s * (x + 14)} ${y - smile * 11}`); }
+      else if (smile < -0.12) line(`M-36 ${Y + 2 - smile * 18}Q0 ${Y + 2 + smile * 30} 36 ${Y + 2 - smile * 18}`); else for (const s of [-1, 1]) line(`M0 ${Y - 4}C${s * 5} ${Y + 15} ${s * 31} ${Y + 15 - smile * 6} ${s * (37 + 6 * smile)} ${Y - 5 - smile * 13}`);
+    } else {
     if (m === 'grin' || m === 'open') { inside(new Path2D(`M-27 ${Y + 2}Q-13 ${Y + 9} 0 ${Y - 3}Q13 ${Y + 9} 27 ${Y + 2}C27 ${Y + 52} -27 ${Y + 52} -27 ${Y + 2}`)); fangs(Y + 5); for (const s of [-1, 1]) line(`M${s * 26} ${Y + 3}Q${s * 40} ${Y + 2} ${s * 46} ${Y - 9}`); }
     if (m === 'o') { const p = new Path2D(); p.ellipse(0, Y + 14, 19, 26, 0, 0, 7); inside(p); }
     if (m === 'w') for (const s of [-1, 1]) line(`M0 ${Y - 4}C${s * 5} ${Y + 15} ${s * 31} ${Y + 15} ${s * 37} ${Y - 5}`);
@@ -253,6 +269,7 @@ export function drawFace(ctx: Ctx, cat: CatSpec, view: View, face: Face, opt: Ey
     if (m === 'flat') line(`M-30 ${Y + 1}H30`);
     if (m === 'skew') line(`M-26 ${Y + 12}Q0 ${Y - 10} 32 ${Y - 2}`);
     if (m === 'wobble') line(`M-30 ${Y + 6}q5 -13 10 0t10 0t10 0t10 0t10 0t10 0`);
+    }
   }
   const nose = new Path2D('M-23 -9C-21 -19 21 -19 23 -9C22 4 7 14 0 14C-7 14 -22 4 -23 -9'), ng = ctx.createRadialGradient(-6, -9, 2, 0, 0, 30);
   ng.addColorStop(0, '#ffffffb0'); ng.addColorStop(0.25, cat.nose); ctx.fillStyle = cat.nose; ctx.fill(nose); ctx.strokeStyle = 'rgba(50,20,25,.45)'; ctx.lineWidth = 3; ctx.stroke(nose); ctx.fillStyle = ng; ctx.fill(nose);

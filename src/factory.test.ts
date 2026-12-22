@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Gif, gifDelays, lzw, mp4, palette } from './encode.ts';
+import { FACES, type Face, lidded, mouthOf } from './art/cats.ts';
 import { type Pixels, applyLiquid, backdrop, blank, combine, grow, liquid, liquify, splitSheet, wand, warp } from './pixels.ts';
 import { FIELD, type Group, combo, press, show } from './ui/keys.ts';
-import { MOTIONS, type MotionId, POSES, TEMPLATES, applyPose, at, facing, frameAt, inv, lengthOf, makeCat, makeProject, makeProp, mat, mul, newFrame, now, pin, poseFrom, recast, setKey, shotAt, shotDelays, showFrame, snapshot, startOf, turned, tween, upgrade, vary, xf } from './scene.ts';
+import { MOTIONS, type MotionId, POSES, addChange, TEMPLATES, applyPose, at, facing, frameAt, inv, lengthOf, makeCat, makeProject, makeProp, makeText, mat, mul, newFrame, now, pin, poseFrom, recast, setKey, shotAt, shotDelays, showFrame, snapshot, startOf, turned, tween, upgrade, vary, xf } from './scene.ts';
 
 const box = (img: Pixels, x0: number, y0: number, w: number, h: number, c = [200, 80, 40, 255]) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) img.data.set(c, (y * img.width + x) * 4); return img; };
 const alphaSum = (p: Pixels) => { let s = 0; for (let k = 3; k < p.data.length; k += 4) s += p.data[k]; return s; };
@@ -49,6 +50,18 @@ test('frames: the canvas is the frame being edited, each shows for its own time,
   assert.deepEqual([0, 0.29, 0.3, 0.349, 0.35, 0.8, 99].map((t) => [a, b, c].indexOf(shotAt(p, t))), [0, 0, 1, 1, 2, 2, 2]);
   const [q, mo] = now(p, { t: 0.32, res: 1 }); assert.equal(q.items[0].x, 7); assert.ok(mo.still); assert.equal(now(q, mo)[0], q); assert.equal(now(showFrame(p, c), { t: 0, res: 1, still: true })[0].items, c.items);
   assert.equal(shotDelays(Array(30).fill(1 / 30)).reduce((x, y) => x + y), 100); const back = upgrade(JSON.parse(JSON.stringify(p))); assert.equal(back.frames![1].items, back.items); // a file loses the link, opening it puts it back
+});
+test('timed changes: faces, words and appearing follow the clock and leave the object alone', () => {
+  const c = makeCat('ginger', { face: 'blank', eyes: { lid: 0.4, gazeX: 0.5 } }), w = makeText('before'), p = makeProject('punchline', [c, w], { animated: true, duration: 4 }), at = (t: number, calm = true) => now(p, { t, res: 1, calm })[0].items as [typeof c, typeof w];
+  addChange(c, 2, { face: 'shocked' }); addChange(c, 3, { look: 'left' }); addChange(w, 1.5, { hidden: false, pop: true }); addChange(w, 1.5, { text: 'after' }); addChange(w, 3, { hidden: true }); const was = JSON.stringify(p);
+  assert.deepEqual([0, 1.99, 2, 3.5].map((t) => at(t)[0].face), ['blank', 'blank', 'shocked', 'shocked']); assert.deepEqual([at(1)[0].eyes.lid, at(2)[0].eyes.lid, at(2)[0].eyes.gazeX], [0.4, undefined, 0.5]); assert.deepEqual([at(2)[0].look, at(3)[0].look], [undefined, 'left']);
+  assert.deepEqual([0, 1.4, 1.5, 3].map((t) => [at(t)[1].hidden, at(t)[1].text]), [[true, 'before'], [true, 'before'], [false, 'after'], [true, 'after']]); assert.equal(w.changes!.length, 3); assert.equal(at(1.5)[1].sx, 1); // paused, it is all there
+  const pop = [0, 0.1, 0.25, 0.4].map((d) => at(1.5 + d, false)[1].sx); assert.ok(pop[0] < 0.01 && pop[1] > 0.4 && Math.max(...pop) > 1.02 && pop[3] === 1, String(pop));
+  assert.equal(JSON.stringify(p), was); assert.equal(now(p, { t: 3, res: 1, still: true })[0], p); const again = now(p, { t: 3, res: 1 }); assert.equal(now(...again)[0], again[0]);
+});
+test('face sliders take over only what they set', () => {
+  const e = makeCat('ginger').eyes; for (const f of Object.keys(FACES) as Face[]) { assert.deepEqual(lidded(FACES[f] as { lid?: number }, e), FACES[f]); const m = mouthOf(f, e); assert.ok(m.open >= 0 && m.open <= 1 && Math.abs(m.smile) <= 1); }
+  assert.deepEqual([lidded(FACES.happy as { shut?: 'up' | 'down' }, { ...e, lid: 0.3 }).shut, lidded(FACES.blank as { shut?: 'up' | 'down' }, { ...e, lid: 1 }).shut, mouthOf('happy', { ...e, open: 0 }).smile], [undefined, 'down', 1]);
 });
 test('variations leave the original alone', () => { for (const t of TEMPLATES) for (const w of ['cat', 'expression', 'prop', 'background'] as const) { const p = t.make(), was = JSON.stringify(p), q = vary(p, w, ['mochi', 'biscuit', 'inky']); assert.equal(JSON.stringify(p), was); assert.notEqual(q.id, p.id); assert.notEqual(JSON.stringify(q.items) + JSON.stringify(q.bg), JSON.stringify(p.items) + JSON.stringify(p.bg), `${t.id} ${w}`); } });
 test('matrices invert', () => { const m = mul(mat({ x: 5, y: -9, rot: 33, sx: 2, sy: 0.5, flip: true }), mat({ rot: 80, x: 3 })), [x, y] = at(inv(m), ...at(m, 12, 34)); assert.ok(Math.abs(x - 12) < 1e-9 && Math.abs(y - 34) < 1e-9); });
