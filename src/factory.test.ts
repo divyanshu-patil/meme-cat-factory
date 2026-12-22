@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Gif, gifDelays, lzw, mp4, palette } from './encode.ts';
+import { type Pixels, applyLiquid, backdrop, blank, combine, grow, liquid, liquify, splitSheet, wand, warp } from './pixels.ts';
+import { MOTIONS, type MotionId, POSES, TEMPLATES, applyPose, at, frameAt, inv, makeCat, makeProp, mat, mul, setKey, snapshot, tween, vary, xf } from './scene.ts';
+
+const box = (img: Pixels, x0: number, y0: number, w: number, h: number, c = [200, 80, 40, 255]) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) img.data.set(c, (y * img.width + x) * 4); return img; };
+const alphaSum = (p: Pixels) => { let s = 0; for (let k = 3; k < p.data.length; k += 4) s += p.data[k]; return s; };
+
+test('every motion ends exactly where it starts, at awkward lengths and speeds', () => {
+  for (const id of Object.keys(MOTIONS) as MotionId[]) for (const [secs, speed] of [[1, 1], [2.7, 0.35], [10, 2.3]]) {
+    const m = [{ id, speed, amount: 1.4 }], a = frameAt(m, 0, secs), b = frameAt(m, secs, secs), c = frameAt(m, secs - 1e-4, secs);
+    assert.deepEqual(a, b, id); assert.ok(Math.abs(a.root.y - c.root.y) < 0.5 && Math.abs(a.parts.head.rot - c.parts.head.rot) < 0.5, `${id} jumps at the seam`);
+  }
+});
+test('keyframes hold, ease, and loop back to the first key', () => {
+  const o = { ...xf(), keys: [snapshot(xf({ x: 0 }), 0), snapshot(xf({ x: 100 }), 1)] };
+  assert.equal(tween(o, 0.5, 2, false).x, 50); assert.equal(tween(o, 1.8, 2, false).x, 100); assert.equal(tween(o, 1.5, 2, true).x, 50); assert.equal(tween(o, 2, 2, true).x, 0);
+  setKey(o, snapshot(xf({ x: 40 }), 2)); assert.ok(Math.abs(tween(o, 1.999, 2, true).x) < 1, 'a key on the last frame must not cause a jump'); setKey(o, snapshot(xf({ x: 7 }), 1.01)); assert.equal(o.keys.length, 3);
+});
+test('changing pose keeps face, proportions and props; held props stay upright', () => {
+  const cat = makeCat('mochi', { face: 'angry', body: { bellyW: 1.4 } }), mug = makeProp('mug', cat), before = structuredClone(cat.body), part = cat.parts.find((p) => p.id === mug.attach!.part)!, upright = part.rot + mug.rot;
+  for (const p of POSES) { applyPose(cat, p, [mug]); assert.equal(cat.parts.length, 7); assert.ok(Math.abs(part.rot + mug.rot - upright) < 1e-9, p.id); if (!p.face) assert.ok(cat.face); }
+  assert.deepEqual(cat.body, before);
+});
+test('variations leave the original alone', () => { for (const t of TEMPLATES) for (const w of ['cat', 'expression', 'prop', 'background'] as const) { const p = t.make(), was = JSON.stringify(p), q = vary(p, w, ['mochi', 'biscuit', 'inky']); assert.equal(JSON.stringify(p), was); assert.notEqual(q.id, p.id); assert.notEqual(JSON.stringify(q.items) + JSON.stringify(q.bg), JSON.stringify(p.items) + JSON.stringify(p.bg), `${t.id} ${w}`); } });
+test('matrices invert', () => { const m = mul(mat({ x: 5, y: -9, rot: 33, sx: 2, sy: 0.5, flip: true }), mat({ rot: 80, x: 3 })), [x, y] = at(inv(m), ...at(m, 12, 34)); assert.ok(Math.abs(x - 12) < 1e-9 && Math.abs(y - 34) < 1e-9); });
+
+test('sprite sheets split at transparent gaps and rejoin when the gap is raised', () => {
+  const s = box(box(box(blank(200, 100), 10, 10, 40, 50), 58, 10, 30, 30), 150, 60, 20, 20); s.data.set([0, 0, 0, 255], (95 * 200 + 5) * 4);
+  assert.deepEqual(splitSheet(s, 2).pieces.map((p) => p.rect), [[10, 10, 40, 50], [58, 10, 30, 30], [150, 60, 20, 20]]); assert.equal(splitSheet(s, 14).pieces.length, 2);
+});
+test('selections: wand stops at edges, backdrop finds the background, grow and shrink work', () => {
+  const s = box(box(blank(40, 40), 0, 0, 40, 40, [250, 250, 250, 255]), 10, 10, 20, 20), count = (m: Uint8Array) => m.reduce((n, v) => n + (v > 127 ? 1 : 0), 0);
+  assert.equal(count(wand(s, 15, 15, 20)), 400); assert.equal(count(backdrop(s, 20)), 1200); assert.equal(count(combine(wand(s, 0, 0, 20), wand(s, 15, 15, 20), 'add')), 1600);
+  const w = wand(s, 15, 15, 20); assert.ok(count(grow(w, 40, 40, 3)) > 500 && count(grow(w, 40, 40, -3)) < 320);
+});
+test('liquify pushes pixels, restore undoes it, frozen areas stay put', () => {
+  const s = box(blank(80, 80), 30, 30, 20, 20), f = liquid(80, 80), out = blank(80, 80);
+  for (let i = 0; i < 10; i++) liquify(f, 'push', 45 + i, 40, 1.5, 0, 25, 1); applyLiquid(s, f, out); const px = (x: number) => out.data[(40 * 80 + x) * 4 + 3];
+  assert.equal(px(55), 255); assert.equal(s.data[(40 * 80 + 55) * 4 + 3], 0);
+  for (let i = 0; i < 60; i++) liquify(f, 'restore', 45, 40, 0, 0, 60, 1); applyLiquid(s, f, out); assert.ok(Math.abs(alphaSum(out) - alphaSum(s)) < 255 * 12);
+  const g = liquid(80, 80); liquify(g, 'bloat', 40, 40, 0, 0, 30, 1, new Uint8Array(6400)); assert.ok(g.dx.every((v) => v === 0));
+});
+test('mesh warp: an untouched grid changes nothing, a moved grid moves pixels', () => {
+  const s = box(blank(60, 60), 20, 20, 20, 20), grid = (dx: number) => Array.from({ length: 16 }, (_, k): [number, number] => [(k % 4) * 20 + dx, Math.floor(k / 4) * 20]), a = blank(60, 60), b = blank(60, 60);
+  warp(s, grid(0), 3, [0, 0, 60, 60], a); assert.ok(a.data.every((v, k) => k % 4 === 3 ? Math.abs(v - s.data[k]) < 3 : true)); warp(s, grid(10), 3, [0, 0, 60, 60], b); assert.equal(b.data[(30 * 60 + 45) * 4 + 3], 255); assert.equal(b.data[(30 * 60 + 22) * 4 + 3], 0);
+});
+
+test('GIF: LZW decodes back to the same pixels past the 4096-code limit', () => {
+  const px = Uint8Array.from({ length: 60000 }, (_, i) => (Math.imul(i ^ (i >> 3), 2654435761) >>> 24) & (i % 700 < 300 ? 255 : 3)), z = lzw(px, 8), out: number[] = [];
+  let bits = 0, n = 0, i = 0, size = 9, dict: number[][] = [], prev: number[] | null = null; const reset = () => { dict = Array.from({ length: 258 }, (_, k) => [k]); size = 9; prev = null; }; reset();
+  for (;;) { while (n < size) { bits |= z[i++] << n; n += 8; } const c = bits & ((1 << size) - 1); bits >>>= size; n -= size; if (c === 256) { reset(); continue; } if (c === 257) break; const e: number[] = dict[c] ?? [...prev!, prev![0]]; for (const v of e) out.push(v); if (prev && dict.length < 4096) dict.push([...(prev as number[]), e[0]]); if (dict.length === 1 << size && size < 12) size++; prev = e; }
+  assert.equal(out.length, px.length); assert.ok(px.every((v, k) => v === out[k]));
+});
+test('GIF: palette keeps distinct colours and timing adds up', async () => {
+  const s = box(blank(20, 20), 0, 0, 10, 20, [10, 200, 30, 255]); box(s, 10, 0, 5, 20, [250, 10, 10, 255]); assert.equal(palette([s], 16).length, 2);
+  const g = new Gif(20, 20, palette([s], 16), true, true); g.frame(s, 4); const b = new Uint8Array(await g.finish().arrayBuffer()); assert.equal(String.fromCharCode(...b.subarray(0, 6)), 'GIF89a'); assert.equal(b.at(-1), 0x3b); assert.equal(gifDelays(36, 12).reduce((a, c) => a + c), 300);
+});
+test('MP4: box sizes add up and sample offsets point at the data', () => {
+  const f = mp4([{ data: Uint8Array.of(1, 2, 3), key: true }, { data: Uint8Array.of(9, 8), key: false }], 64, 48, 30, Uint8Array.of(1)), v = new DataView(f.buffer); let o = 0; const names: string[] = [];
+  while (o < f.length) { names.push(String.fromCharCode(...f.subarray(o + 4, o + 8))); o += v.getUint32(o); } assert.equal(o, f.length); assert.deepEqual(names, ['ftyp', 'moov', 'mdat']);
+  const k = Buffer.from(f).indexOf('stco'); assert.equal(f[v.getUint32(k + 12)], 1); assert.equal(f[v.getUint32(k + 16)], 9);
+});
