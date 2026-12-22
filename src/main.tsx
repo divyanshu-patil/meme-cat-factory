@@ -15,3 +15,5 @@ try {
   console.error(e);
   root.render(<p className="fatal">Your browser is blocking local storage, so projects can’t be saved. Allow site data for this page, or leave private browsing, then reload.</p>);
 }
+// Once built, the app installs itself for offline use. While developing, a stored copy would only get in the way.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then((r) => { if (!(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) r.active?.postMessage('cats'); }).catch(console.error);
