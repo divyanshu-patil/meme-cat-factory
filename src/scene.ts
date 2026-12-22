@@ -1,6 +1,7 @@
 // The editable meme: its data, poses, motions and keyframes. No DOM here, so it can be tested on its own.
 import { type Eyes, type Face, SLOTS, type Slot, VIEWS, type View, catById } from './art/cats.ts';
 import { type Layer, propById } from './art/props.ts';
+import type { Crunch } from './pixels.ts';
 const { PI, abs, cos, max, min, round, sin } = Math;
 
 // ---------- data ----------
@@ -14,12 +15,16 @@ interface Base extends Xf { id: string; hidden?: boolean; locked?: boolean; keys
 export interface Body { head: number; bellyW: number; bellyH: number; paws: number; tail: number }
 export interface Cat extends Base { type: 'cat'; char: string; view: View; face: Face; eyes: Eyes; body: Body; parts: Part[]; motions: Motion[]; pose?: string }
 export interface Prop extends Base { type: 'prop'; asset: string; name?: string; color?: string; text?: string; attach?: { cat: string; part: string }; layer?: Layer; paint?: Record<string, Paint>; /** casts a floor shadow */ grounded?: boolean }
-export interface Caption extends Base { type: 'text'; text: string; font: string; size: number; align: 'left' | 'center' | 'right'; color: string; outline: number; outlineColor: string }
-export type Item = Cat | Prop | Caption;
+export interface Caption extends Base { type: 'text'; text: string; font: string; size: number; align: 'left' | 'center' | 'right'; color: string; outline: number; outlineColor: string; caps?: boolean; /** wrap to this width; 0 or missing keeps typed line breaks only */ wrap?: number; /** highlight behind the words */ box?: string }
+export type ShapeKind = 'rect' | 'ellipse' | 'bubble' | 'arrow' | 'line';
+export interface Figure extends Base { type: 'shape'; kind: ShapeKind; w: number; h: number; fill?: string; stroke: string; strokeW: number; radius: number; opacity: number; text?: string; textColor: string }
+export type Item = Cat | Prop | Caption | Figure;
 export interface Backdrop { type: 'color' | 'gradient' | 'image' | 'none'; a: string; b: string; angle: number; image?: string }
 export interface Project {
   id: string; name: string; w: number; h: number; bg: Backdrop;
   shadow: { on: boolean; opacity: number; size: number; blur: number };
+  /** low-res look, applied to the finished picture */
+  crunch: Crunch & { on: boolean };
   items: Item[]; animated: boolean; duration: number; loop: boolean; updated: number;
 }
 
@@ -179,11 +184,26 @@ export function makeProp(asset: string, cat?: Cat, o: Partial<Prop> = {}): Prop 
 /** The same prop, loose on the canvas at a chosen spot. */
 export const propAt = (asset: string, { x, y }: { x: number; y: number }): Prop => makeProp(asset, undefined, { x, y });
 export const makeText = (text: string, o: Partial<Caption> = {}): Caption => ({ type: 'text', id: uid(), text, font: 'Impact', size: 96, align: 'center', color: '#ffffff', outline: 10, outlineColor: '#1c1722', ...xf({ x: 540, y: 110 }), ...o });
+export const TEXT_STYLES: Record<string, Partial<Caption>> = {
+  'Classic meme': { font: 'Impact', color: '#ffffff', outline: 12, outlineColor: '#000000', caps: true, box: undefined, align: 'center' },
+  'Plain caption': { font: 'Helvetica Neue', color: '#17131f', outline: 0, caps: false, box: undefined },
+  Label: { font: 'Arial Rounded MT Bold', color: '#ffffff', outline: 9, outlineColor: '#17131f', caps: false, box: undefined },
+  Highlight: { font: 'Helvetica Neue', color: '#17131f', outline: 0, caps: false, box: '#ffffff' },
+};
+export const makeShape = (kind: ShapeKind, o: Partial<Figure> = {}): Figure => ({ type: 'shape', id: uid(), kind, w: 420, h: kind === 'line' || kind === 'arrow' ? 60 : kind === 'bubble' ? 250 : 280, fill: kind === 'bubble' ? '#ffffff' : kind === 'line' || kind === 'arrow' ? undefined : '#221b31', stroke: kind === 'arrow' || kind === 'line' ? '#e03131' : '#17131f', strokeW: kind === 'rect' || kind === 'ellipse' ? 0 : kind === 'bubble' ? 7 : 18, radius: 0, opacity: 1, textColor: kind === 'bubble' ? '#17131f' : '#ffffff', ...(kind === 'bubble' ? { text: 'feed me' } : {}), ...xf({ x: 540, y: 300 }), ...o });
+export const CRISP: Project['crunch'] = { on: false, detail: 220, jpeg: 0.45, fry: 0, colors: 0, noise: 0.05, smooth: true };
+export const CRUNCHES: Record<string, Partial<Crunch>> = {
+  'Bad JPEG': { detail: 240, jpeg: 0.55, fry: 0, colors: 0, noise: 0, smooth: true },
+  'Deep fried': { detail: 340, jpeg: 0.7, fry: 0.85, colors: 0.35, noise: 0.35, smooth: true },
+  'Reposted 100 times': { detail: 130, jpeg: 0.75, fry: 0.22, colors: 0.15, noise: 0.12, smooth: true },
+  'Old phone': { detail: 170, jpeg: 0.3, fry: 0.12, colors: 0.25, noise: 0.28, smooth: true },
+  Pixels: { detail: 64, jpeg: 0, fry: 0.1, colors: 0.4, noise: 0, smooth: false },
+};
 export function makeProject(name: string, items: Item[], o: Partial<Project> = {}): Project {
-  return { id: uid(), name, w: 1080, h: 1080, bg: { type: 'color', a: '#ffffff', b: '#cfe3ff', angle: 90 }, shadow: { on: true, opacity: 0.28, size: 1, blur: 0.7 }, items, animated: false, duration: 3, loop: true, updated: Date.now(), ...o };
+  return { id: uid(), name, w: 1080, h: 1080, bg: { type: 'color', a: '#ffffff', b: '#cfe3ff', angle: 90 }, shadow: { on: true, opacity: 0.28, size: 1, blur: 0.7 }, crunch: { ...CRISP }, items, animated: false, duration: 3, loop: true, updated: Date.now(), ...o };
 }
 
-export interface Template { id: string; name: string; make: () => Project; custom?: boolean }
+export interface Template { id: string; name: string; make: () => Project; custom?: boolean; /** a complete meme layout rather than one cat */ full?: boolean }
 const withProps = (cat: Cat, ...ids: (string | Prop)[]): Item[] => [cat, ...ids.map((p) => (typeof p === 'string' ? makeProp(p, cat) : p))];
 export const TEMPLATES: Template[] = [
   { id: 'stare', name: 'Staring at camera', make: () => makeProject('Staring cat', [makeCat('mochi', { sx: 1.55, y: 1010, eyes: { size: 1.12 }, motions: ['breathe', 'blink'] })]) },
@@ -196,6 +216,15 @@ export const TEMPLATES: Template[] = [
   { id: 'wave', name: 'Waving', make: () => makeProject('Waving cat', [makeCat('biscuit', { pose: 'waving', face: 'happy', motions: ['wave', 'breathe', 'wag'] })]) },
   { id: 'run', name: 'Running', make: () => makeProject('Running cat', [makeCat('tofu', { pose: 'running', face: 'shocked', view: 'front-right', motions: ['run'] })]) },
   { id: 'desk', name: 'Behind a desk', make: () => { const c = makeCat('inky', { pose: 'staring', face: 'bored', y: 640, motions: ['blink', 'breathe'] }); return makeProject('Office cat', [...withProps(c, 'tie'), makeProp('desk', undefined, { x: 540, y: 850, sx: 1.04, sy: 1.04 }), makeProp('mug', undefined, { x: 850, y: 790 })]); } },
+  { id: 'topbottom', full: true, name: 'Top and bottom text', make: () => makeProject('Top and bottom text', [makeCat('pebble', { pose: 'sitting', face: 'bored', y: 660, sx: 0.98, motions: ['breathe', 'blink'] }), makeText('one does not simply', { y: 88, size: 104, wrap: 1000, ...TEXT_STYLES['Classic meme'] }), makeText('skip second breakfast', { y: 990, size: 104, wrap: 1000, ...TEXT_STYLES['Classic meme'] })], { bg: { type: 'gradient', a: '#8fb0d9', b: '#dbe7f5', angle: 90 } }) },
+  { id: 'captionbar', full: true, name: 'Caption on top', make: () => makeProject('Caption on top', [makeShape('rect', { x: 540, y: 135, w: 1080, h: 270, fill: '#ffffff' }), makeText('me at 3am after hearing\none (1) snack wrapper', { x: 540, y: 135, size: 74, wrap: 1000, ...TEXT_STYLES['Plain caption'] }), makeCat('biscuit', { pose: 'staring', face: 'shocked', eyes: { size: 1.12 }, sx: 1.12, y: 930, motions: ['breathe'] })], { h: 1350, bg: { type: 'color', a: '#ffd9e2', b: '#ffffff', angle: 90 } }) },
+  { id: 'noyes', full: true, name: 'No thanks, yes please', make: () => { const line = (o: Partial<Figure>) => makeShape('rect', { fill: '#17131f', ...o }), t = (text: string, y: number) => makeText(text, { x: 810, y, size: 72, wrap: 480, ...TEXT_STYLES['Plain caption'] }); return makeProject('No thanks, yes please', [makeShape('rect', { x: 270, y: 270, w: 540, h: 540, fill: '#ffd9b8' }), makeShape('rect', { x: 270, y: 810, w: 540, h: 540, fill: '#d5ecff' }), makeCat('mochi', { pose: 'covering', sx: 0.54, x: 265, y: 350 }), makeCat('mochi', { pose: 'pointing', face: 'happy', sx: 0.54, x: 245, y: 890, motions: ['nod'] }), t('the expensive cat bed', 270), t('the box it came in', 810), line({ x: 540, y: 540, w: 1080, h: 8 }), line({ x: 540, y: 540, w: 8, h: 1080 })], { shadow: { on: false, opacity: 0.28, size: 1, blur: 0.7 } }); } },
+  { id: 'mealsome', full: true, name: 'Me / also me', make: () => makeProject('Me, also me', [makeShape('rect', { x: 270, y: 540, w: 540, h: 1080, fill: '#e2f3cd' }), makeShape('rect', { x: 810, y: 540, w: 540, h: 1080, fill: '#e4dcff' }), makeCat('tofu', { pose: 'cheering', face: 'happy', sx: 0.62, x: 270, y: 700, motions: ['jump'] }), makeCat('tofu', { pose: 'sleeping', sx: 0.62, x: 830, y: 680, motions: ['breathe'] }), makeText('me: early night tonight', { x: 270, y: 130, size: 58, wrap: 490, ...TEXT_STYLES['Plain caption'] }), makeText('also me, at noon', { x: 810, y: 130, size: 58, wrap: 490, ...TEXT_STYLES['Plain caption'] })]) },
+  { id: 'steps', full: true, name: 'It gets worse', make: () => { const faces: [Face, string, string, string][] = [['blank', 'staring', 'one treat', '#e8f1fb'], ['confused', 'thinking', 'two treats', '#d9f0d3'], ['shocked', 'cheering', 'the whole bag', '#ffe9a8'], ['happy', 'dancing', 'the bag itself', '#ffc2cf']]; return makeProject('It gets worse', faces.flatMap(([face, pose, text, fill], i) => [makeShape('rect', { x: 540, y: 168.75 + i * 337.5, w: 1080, h: 338, fill }), makeText(text, { x: 300, y: 168 + i * 337.5, size: 66, wrap: 520, ...TEXT_STYLES['Plain caption'] }), makeCat('biscuit', { pose, face, sx: 0.35, x: 800, y: 220 + i * 337.5 })]), { h: 1350, shadow: { on: false, opacity: 0.28, size: 1, blur: 0.7 } }); } },
+  { id: 'labels', full: true, name: 'Labelled cats', make: () => makeProject('Labelled cats', [makeCat('inky', { pose: 'hugging', face: 'happy', sx: 0.78, x: 730, y: 690, flip: true, motions: ['breathe'] }), makeCat('mochi', { pose: 'hugging', face: 'happy', sx: 0.78, x: 350, y: 690, motions: ['breathe'] }), makeText('me', { x: 300, y: 760, size: 82, ...TEXT_STYLES.Label }), makeText('naps', { x: 800, y: 760, size: 82, ...TEXT_STYLES.Label })]) },
+  { id: 'speech', full: true, name: 'Speech bubble', make: () => makeProject('Speech bubble', [makeCat('inky', { pose: 'shrugging', face: 'confused', sx: 0.8, x: 400, y: 790, motions: ['breathe', 'blink'] }), makeShape('bubble', { x: 735, y: 215, w: 600, h: 300, text: 'it was like that when I got here' })], { bg: { type: 'color', a: '#fff0b8', b: '#ffffff', angle: 90 } }) },
+  { id: 'news', full: true, name: 'Breaking news', make: () => { const c = makeCat('pebble', { pose: 'holding', face: 'blank', y: 560, sx: 0.92, motions: ['blink', 'meow'] }); return makeProject('Breaking news', [...withProps(c, 'tie'), makeShape('rect', { x: 540, y: 900, w: 1080, h: 360, fill: '#ffffff' }), makeShape('rect', { x: 290, y: 750, w: 580, h: 96, fill: '#d6293e', text: 'BREAKING NEWS' }), makeText('local cat has not eaten in twelve minutes', { x: 540, y: 925, size: 78, wrap: 1000, ...TEXT_STYLES['Plain caption'] })], { bg: { type: 'gradient', a: '#28437e', b: '#7fa3dc', angle: 90 } }); } },
+  { id: 'fried', full: true, name: 'Deep-fried stare', make: () => makeProject('Deep-fried stare', [makeCat('biscuit', { sx: 1.95, y: 1230, eyes: { size: 1.3, pupil: 0.45, cross: 0.35 } }), makeText('h', { y: 930, size: 210, ...TEXT_STYLES['Classic meme'], caps: false })], { bg: { type: 'color', a: '#ffd58a', b: '#ffffff', angle: 90 }, crunch: { ...CRISP, ...CRUNCHES['Deep fried'], on: true } }) },
 ];
 
 /** Same scene, one thing different. */
@@ -204,7 +233,7 @@ export function vary(p: Project, what: Twist, chars: string[], rnd = Math.random
   const q = structuredClone(p); q.id = uid(); q.updated = Date.now();
   const other = <T,>(all: T[], now?: T) => { const o = all.filter((v) => v !== now); return o[Math.floor(rnd() * o.length)] ?? all[0]; };
   const cats = q.items.filter((i) => i.type === 'cat'), base = p.name.replace(/ \([^)]*\)$/, '');
-  if (what === 'cat') { const used = new Set(cats.map((c) => c.char)); for (const c of cats) { c.char = other(chars.filter((x) => !used.has(x)).length ? chars.filter((x) => !used.has(x)) : chars, c.char); used.add(c.char); for (const part of c.parts) delete part.paint; } }
+  if (what === 'cat') { const used = new Set(cats.map((c) => c.char)); for (const c of cats) { c.char = other(chars.filter((x) => !used.has(x)).length ? chars.filter((x) => !used.has(x)) : chars, c.char); used.add(c.char); } }
   if (what === 'expression') for (const c of cats) c.face = other((Object.keys(FACE_NAMES) as Face[]).filter((f) => f !== 'asleep'), c.face);
   if (what === 'background') { const bgs = ['#ffffff', '#ffd9e2', '#d5ecff', '#e2f3cd', '#fff0b8', '#e4dcff', '#ffd9b8']; q.bg = { ...q.bg, type: 'color', a: other(bgs, q.bg.type === 'color' ? q.bg.a : undefined) }; }
   if (what === 'prop') {

@@ -192,3 +192,36 @@ export function splitSheet(img: Pixels, gap: number): { pieces: Piece[]; labels:
 }
 /** Straight-edge distance used by brushes to space their dabs. */
 export const spaced = (x0: number, y0: number, x1: number, y1: number, gap: number, each: (x: number, y: number) => void) => { const d = sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2), n = max(1, ceil(d / gap)); for (let i = 1; i <= n; i++) each(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n); };
+
+// ---------- low-res meme look ----------
+/** detail: working width in px (applied before this step). Everything else runs 0 to 1. */
+export interface Crunch { detail: number; jpeg: number; fry: number; colors: number; noise: number; smooth: boolean }
+const COS = Float32Array.from({ length: 64 }, (_, i) => cos(((2 * (i % 8) + 1) * floor(i / 8) * Math.PI) / 16) * (i < 8 ? Math.SQRT1_2 : 1) * 0.5);
+const LUMA = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99];
+/** Real JPEG damage: 8x8 blocks through a cosine transform with coarse rounding. Synchronous, so it previews live. */
+function jpegDamage({ data, width: w, height: h }: Pixels, amount: number) {
+  const q = 1.5 + amount ** 1.6 * 22, a = new Float32Array(64), b = new Float32Array(64), planes = [0, 1, 2].map(() => new Float32Array(w * h));
+  for (let k = 0; k < w * h; k++) { const o = k * 4, m = data[o + 3] / 255, r = data[o] * m + 255 * (1 - m), g = data[o + 1] * m + 255 * (1 - m), u = data[o + 2] * m + 255 * (1 - m), y = 0.299 * r + 0.587 * g + 0.114 * u; planes[0][k] = y - 128; planes[1][k] = (u - y) * 0.564; planes[2][k] = (r - y) * 0.713; }
+  planes.forEach((p, c) => { for (let by = 0; by < h; by += 8) for (let bx = 0; bx < w; bx += 8) {
+    for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) a[j * 8 + i] = p[min(h - 1, by + j) * w + min(w - 1, bx + i)];
+    for (let j = 0; j < 8; j++) for (let u = 0; u < 8; u++) { let s = 0; for (let i = 0; i < 8; i++) s += a[j * 8 + i] * COS[u * 8 + i]; b[j * 8 + u] = s; }
+    for (let v = 0; v < 8; v++) for (let u = 0; u < 8; u++) { let s = 0; for (let j = 0; j < 8; j++) s += b[j * 8 + u] * COS[v * 8 + j]; const step = (c ? 17 + (u + v) * 14 : LUMA[v * 8 + u]) * q * (u + v ? 1 : 0.35) * 0.5; a[v * 8 + u] = round(s / step) * step; }
+    for (let v = 0; v < 8; v++) for (let i = 0; i < 8; i++) { let s = 0; for (let u = 0; u < 8; u++) s += a[v * 8 + u] * COS[u * 8 + i]; b[v * 8 + i] = s; }
+    for (let j = 0; j < 8 && by + j < h; j++) for (let i = 0; i < 8 && bx + i < w; i++) { let s = 0; for (let v = 0; v < 8; v++) s += b[v * 8 + i] * COS[v * 8 + j]; p[(by + j) * w + bx + i] = s; }
+  } });
+  for (let k = 0; k < w * h; k++) { const y = planes[0][k] + 128, cb = planes[1][k], cr = planes[2][k], o = k * 4; data[o] = y + 1.402 * cr; data[o + 1] = y - 0.344 * cb - 0.714 * cr; data[o + 2] = y + 1.772 * cb; }
+}
+export function crunch(img: Pixels, c: Crunch, seed = 0) {
+  const { data, width: w, height: h } = img;
+  if (c.fry > 0) {
+    const src = data.slice(), con = 1 + c.fry * 1.3, sat = 1 + c.fry * 2.4, edge = c.fry * 1.8;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4, near = [max(0, x - 1) + y * w, min(w - 1, x + 1) + y * w, x + max(0, y - 1) * w, x + min(h - 1, y + 1) * w], p = [0, 0, 0];
+      for (let i = 0; i < 3; i++) { let s = 0; for (const n of near) s += src[n * 4 + 3] ? src[n * 4 + i] : src[o + i]; p[i] = src[o + i] + (src[o + i] - s / 4) * edge; }
+      const g = p[0] * 0.3 + p[1] * 0.59 + p[2] * 0.11; for (let i = 0; i < 3; i++) data[o + i] = (g + (p[i] - g) * sat - 128) * con + 128 + (i === 0 ? 26 : i === 1 ? 8 : -20) * c.fry;
+    }
+  }
+  if (c.noise > 0) for (let k = 0; k < w * h; k++) { let r = Math.imul(k + 1 + seed * 7919, 2654435761); r = Math.imul(r ^ (r >>> 15), 2246822519); const v = (((r ^ (r >>> 13)) >>> 0) / 4294967296 - 0.5) * 150 * c.noise; for (let i = 0; i < 3; i++) data[k * 4 + i] += v; }
+  if (c.colors > 0) { const n = round(2 + 30 * (1 - c.colors) ** 2), s = 255 / (n - 1); for (let k = 0; k < data.length; k++) if (k % 4 !== 3) data[k] = round(data[k] / s) * s; }
+  if (c.jpeg > 0) jpegDamage(img, c.jpeg);
+}

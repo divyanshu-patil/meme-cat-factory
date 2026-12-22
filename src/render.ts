@@ -3,8 +3,9 @@ import { type EyeSpot, type Slot, catById, drawFace } from './art/cats.ts';
 import { type PropSpec, propById } from './art/props.ts';
 import type { Ctx } from './art/sdf.ts';
 import type { Job } from './art/jobs.ts';
+import { crunch } from './pixels.ts';
 import { artChanged, facesOf, findPart, lib, picture, picturesLoading, tight } from './library.ts';
-import { type Caption, type Cat, type Frame, GROUND, type Item, type Mat, type Part, type Project, type Prop, at, frameAt, inv, isLimb, joint, mat, mul, rest, tween } from './scene.ts';
+import { type Caption, type Cat, type Figure, type Frame, GROUND, type Item, type Mat, type Part, type Project, type Prop, at, frameAt, inv, isLimb, joint, mat, mul, rest, tween } from './scene.ts';
 const { PI, abs, max, min, round } = Math;
 
 export type Box = [x0: number, y0: number, x1: number, y1: number];
@@ -33,6 +34,9 @@ export async function settle(draw: () => void) {
   throw new Error('Some artwork didn’t load. Reload the page and try again.');
 }
 
+/** Draws once and says whether every picture was already there. */
+export const ready = (draw: () => void) => { misses = 0; draw(); return !misses; };
+
 export const ctxOf = (c: OffscreenCanvas | HTMLCanvasElement) => c.getContext('2d', { willReadFrequently: false }) as Ctx;
 const boxes = new WeakMap<object, Box>();
 function fromAsset(id: string, px: number, py: number, res: number): Sprite | undefined {
@@ -47,7 +51,9 @@ function tinted(id: string, c: OffscreenCanvas, color: string) {
   if (tints.size > 12) tints.clear(); tints.set(key, t); return t;
 }
 
-export const paintKey = (cat: Cat, slot: Slot) => (slot === 'head' ? `${cat.view}|${cat.face}` : cat.view);
+/** Retouching belongs to one character, angle and expression, so switching away and back keeps it. */
+export const paintKey = (cat: Cat, slot: Slot) => `${cat.char}|${cat.view}` + (slot === 'head' ? `|${cat.face}` : '');
+export const propPaintKey = (p: Prop, cat?: Cat, slot?: Slot) => (propById[p.asset]?.fit && cat && slot ? `${cat.char}|${cat.view}|${slot}` : 'all');
 /** The picture for one body part, before any retouching when raw is set. */
 export function partSprite(cat: Cat, part: Part, res: number, shut = false, mouth = false, raw = false): (Sprite & { mirror?: boolean }) | undefined {
   const pt = !raw && part.paint?.[paintKey(cat, part.slot)]; if (pt) return fromAsset(pt.asset, pt.px, pt.py, pt.res);
@@ -62,7 +68,7 @@ export function partSprite(cat: Cat, part: Part, res: number, shut = false, mout
 }
 /** The picture for a prop. Worn props have one piece per covered body part. */
 export function propSprite(p: Prop, res: number, cat?: Cat, slot?: Slot, raw = false): Sprite | undefined {
-  const spec = propById[p.asset], pt = !raw && p.paint?.[spec?.fit && cat && slot ? `${slot}|${cat.view}` : 'all']; if (pt) return fromAsset(pt.asset, pt.px, pt.py, pt.res);
+  const spec = propById[p.asset], pt = !raw && p.paint?.[propPaintKey(p, cat, slot)]; if (pt) return fromAsset(pt.asset, pt.px, pt.py, pt.res);
   const color = p.color ?? spec?.color ?? '#ffffff';
   if (!spec) { const c = picture(p.asset); if (!c) { if (lib.assets.has(p.asset)) misses++; return undefined; } const s = fromAsset(p.asset, c.width / 2, c.height / 2, 1)!; return p.color ? { ...s, img: tinted(p.asset, c, p.color) } : s; }
   if (!spec.fit) return baked({ kind: 'object', prop: p.asset, color, res });
@@ -98,26 +104,42 @@ function bent(bend: number, dir: number, s: Sprite, y: number): Mat {
 
 export interface Node { item: Item; part?: Part; slot?: Slot; m: Mat; box: Box; sprite?: Sprite; draw: (ctx: Ctx) => void }
 const NOBOX: Box = [-60, -60, 60, 60];
-const lines = (t: Caption) => (t.text || ' ').split('\n');
 const fontOf = (t: Caption) => `${t.font === 'Impact' ? 400 : 700} ${t.size}px ${t.font === 'Impact' ? 'Impact, "Anton", "Arial Narrow Bold"' : `"${t.font}"`}, "Arial Black", sans-serif`;
 const pad = new OffscreenCanvas(1, 1), padCtx = pad.getContext('2d', { willReadFrequently: true }) as unknown as Ctx;
 
 function textNode(t: Caption, m: Mat): Node {
-  padCtx.setTransform(1, 0, 0, 1, 0, 0); padCtx.font = fontOf(t); const ls = lines(t), w = max(20, ...ls.map((l) => padCtx.measureText(l).width)), lh = t.size * 1.12, h = lh * ls.length, o = t.outline / 2;
+  padCtx.setTransform(1, 0, 0, 1, 0, 0); padCtx.font = fontOf(t); const ls = wrapped(padCtx, (t.caps ? t.text.toUpperCase() : t.text) || ' ', t.wrap || Infinity), w = max(20, ...ls.map((l) => padCtx.measureText(l).width)), lh = t.size * 1.12, h = lh * ls.length, o = max(t.outline / 2, t.box ? t.size * 0.22 : 0);
   return { item: t, m, box: [-w / 2 - o, -h / 2 - o, w / 2 + o, h / 2 + o], draw: (c) => {
     c.save(); c.transform(...m); c.font = fontOf(t); c.textAlign = t.align; c.textBaseline = 'middle'; c.lineJoin = 'round'; const x = t.align === 'left' ? -w / 2 : t.align === 'right' ? w / 2 : 0;
+    if (t.box) { c.fillStyle = t.box; const q = t.size * 0.2; ls.forEach((l, i) => { const lw = c.measureText(l).width, x0 = t.align === 'left' ? -w / 2 : t.align === 'right' ? w / 2 - lw : -lw / 2; c.beginPath(); c.roundRect(x0 - q, -h / 2 + lh * i - 1, lw + 2 * q, lh + 2, q * 0.7); c.fill(); }); }
     ls.forEach((l, i) => { const y = -h / 2 + lh * (i + 0.53); if (t.outline) { c.strokeStyle = t.outlineColor; c.lineWidth = t.outline; c.strokeText(l, x, y); } c.fillStyle = t.color; c.fillText(l, x, y); }); c.restore();
   } };
 }
-function label(c: Ctx, text: string, [x, y, w, h]: NonNullable<PropSpec['label']>) {
-  c.save(); c.fillStyle = '#2a2430'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  for (let size = 64; size >= 10; size -= 3) {
-    c.font = `700 ${size}px "Arial Rounded MT Bold", "Marker Felt", "Comic Sans MS", sans-serif`; const out: string[] = [];
-    for (const para of text.split('\n')) { let line = ''; for (const word of para.split(' ')) { const next = line ? line + ' ' + word : word; if (line && c.measureText(next).width > w) { out.push(line); line = word; } else line = next; } out.push(line); }
+function wrapped(c: Ctx, text: string, w: number): string[] {
+  const out: string[] = []; for (const para of text.split('\n')) { let line = ''; for (const word of para.split(' ')) { const next = line ? line + ' ' + word : word; if (line && c.measureText(next).width > w) { out.push(line); line = word; } else line = next; } out.push(line); } return out;
+}
+/** Words sized to fill a space. */
+function label(c: Ctx, text: string, [x, y, w, h]: NonNullable<PropSpec['label']>, color = '#2a2430', biggest = 64) {
+  c.save(); c.fillStyle = color; c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (let size = biggest; size >= 10; size -= 3) {
+    c.font = `700 ${size}px "Arial Rounded MT Bold", "Marker Felt", "Comic Sans MS", sans-serif`; const out = wrapped(c, text, w);
     if (size > 10 && (out.length * size * 1.12 > h || out.some((l) => c.measureText(l).width > w))) continue;
     out.forEach((l, i) => c.fillText(l, x, y + (i - (out.length - 1) / 2) * size * 1.12)); break;
   }
   c.restore();
+}
+/** Shapes stretch without stretching their outline or corners. */
+function shapeNode(f: Figure, m: Mat): Node {
+  const sx = Math.hypot(m[0], m[1]) || 1e-6, sy = Math.hypot(m[2], m[3]) || 1e-6, w = f.w * sx, h = f.h * sy, k = Math.sqrt(sx * sy), s = f.strokeW, line = f.kind === 'line' || f.kind === 'arrow', px = s / 2 / sx, py = s / 2 / sy;
+  return { item: f, m, box: [-f.w / 2 - px, -f.h / 2 - py, f.w / 2 + px, f.h / 2 + py + (f.kind === 'bubble' ? (f.h * 0.3) : 0)], draw: (c) => {
+    c.save(); c.transform(m[0] / sx, m[1] / sx, m[2] / sy, m[3] / sy, m[4], m[5]); c.globalAlpha *= f.opacity; c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = f.stroke; c.lineWidth = s; c.beginPath();
+    if (line) { const head = f.kind === 'arrow' ? min(w * 0.5, s * 2.2 + 14) : 0; c.moveTo(-w / 2, 0); c.lineTo(w / 2 - head * 0.6, 0); c.stroke(); if (head) { c.beginPath(); c.moveTo(w / 2, 0); c.lineTo(w / 2 - head, -head * 0.72); c.lineTo(w / 2 - head, head * 0.72); c.closePath(); c.fillStyle = f.stroke; c.fill(); } c.restore(); return; }
+    if (f.kind === 'ellipse') c.ellipse(0, 0, w / 2, h / 2, 0, 0, 7);
+    else if (f.kind === 'rect') c.roundRect(-w / 2, -h / 2, w, h, min(f.radius, w / 2, h / 2));
+    else { const r = min(w, h) * 0.32, x = w / 2, y = h / 2; c.moveTo(-x + r, -y); c.arcTo(x, -y, x, y, r); c.arcTo(x, y, -x, y, r); c.lineTo(-x + w * 0.38, y); c.quadraticCurveTo(-x + w * 0.24, y + h * 0.1, -x + w * 0.1, y + h * 0.28); c.quadraticCurveTo(-x + w * 0.2, y + h * 0.1, -x + w * 0.21, y); c.arcTo(-x, y, -x, -y, r); c.arcTo(-x, -y, x, -y, r); c.closePath(); }
+    if (f.fill) { c.fillStyle = f.fill; c.fill(); } if (s) c.stroke();
+    if (f.text) label(c, f.text, [0, 0, w * (f.kind === 'ellipse' ? 0.7 : 0.86) - s, h * (f.kind === 'ellipse' ? 0.66 : 0.8) - s], f.textColor, max(12, min(140, h * 0.62) * min(1, k + 0.2))); c.restore();
+  } };
 }
 function tears(c: Ctx, eyes: EyeSpot[], p: number) {
   for (const e of eyes) for (const [k, dx] of [[0, -0.45], [0.35, 0.4], [0.7, -0.05]]) {
@@ -175,9 +197,9 @@ export function nodesOf(p: Project, mo: Moment): Node[] {
     if (i.hidden) continue;
     if (i.type === 'cat') { out.push(...catNodes(p, i, mo).nodes); continue; }
     if (i.type === 'prop' && i.attach && p.items.some((c) => c.id === i.attach!.cat && c.type === 'cat')) continue;
-    const s = i.type === 'prop' ? propSprite(i, mo.res) : undefined, base = mat(mo.still ? i : tween(i, mo.t, p.duration, p.loop)), n = i.type === 'text' ? textNode(i, base) : null, box = n?.box ?? s?.box ?? NOBOX;
+    const s = i.type === 'prop' ? propSprite(i, mo.res) : undefined, base = mat(mo.still ? i : tween(i, mo.t, p.duration, p.loop)), n = i.type === 'text' ? textNode(i, base) : i.type === 'shape' ? shapeNode(i, base) : null, box = n?.box ?? s?.box ?? NOBOX;
     const f = frameAt(mo.still ? [] : i.motions, mo.t, p.duration), { torso, head } = f.parts, d = { ...f.root, x: f.root.x + head.x, y: f.root.y + head.y, rot: f.root.rot + head.rot, sx: f.root.sx * torso.sx, sy: f.root.sy * torso.sy }, m = sway(i, base, d, box[3]);
-    if (i.type === 'text') out.push(textNode(i, m));
+    if (i.type === 'text') out.push(textNode(i, m)); else if (i.type === 'shape') out.push(shapeNode(i, m));
     else { const spec = propById[i.asset]; out.push({ item: i, m, sprite: s, box, draw: (c) => { if (!s) return; c.save(); c.transform(...m); put(c, s); if (spec?.label && i.text) label(c, i.text, spec.label); c.restore(); } }); }
   }
   return out;
@@ -204,13 +226,25 @@ export function drawProject(c: Ctx, p: Project, mo: Moment, backdrop = true) {
   for (const n of nodesOf(p, mo)) n.draw(c);
 }
 
+/** The low-res look: draw small, damage the pixels, then let the caller blow it back up. */
+export function crunched(p: Project, mo: Moment, backdrop = true): OffscreenCanvas {
+  const c = p.crunch, w = max(8, min(p.w, round(c.detail))), h = max(8, round((w * p.h) / p.w)), k = min(1, (w * 2.5) / p.w), big = new OffscreenCanvas(max(1, round(p.w * k)), max(1, round(p.h * k))), b = ctxOf(big); b.scale(big.width / p.w, big.height / p.h); drawProject(b, p, mo, backdrop);
+  const out = new OffscreenCanvas(w, h), x = out.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.drawImage(big, 0, 0, w, h); const img = x.getImageData(0, 0, w, h); crunch(img, c, Math.floor(mo.t * 12)); x.putImageData(img, 0, 0); return out;
+}
+/** The finished meme at any size, exactly as previewed. */
+export function drawFinal(c: Ctx, p: Project, mo: Moment, w: number, h: number, backdrop = true) {
+  c.save(); c.imageSmoothingQuality = 'high';
+  if (p.crunch.on) { c.imageSmoothingEnabled = p.crunch.smooth; c.drawImage(crunched(p, mo, backdrop), 0, 0, w, h); } else { c.scale(w / p.w, h / p.h); drawProject(c, p, mo, backdrop); }
+  c.restore();
+}
+
 // ---------- picking ----------
 /** Topmost visible thing under a point, judged by its real pixels rather than its rectangle. */
 export function pick(p: Project, mo: Moment, x: number, y: number, ok: (n: Node) => boolean = () => true): Node | null {
   const near = (n: Node) => { const [a, b] = at(inv(n.m), x, y); const s = 90; return a > n.box[0] - s && a < n.box[2] + s && b > n.box[1] - s && b < n.box[3] + s; };
   for (const n of nodesOf(p, mo).reverse()) {
     if (!ok(n) || (!near(n) && !(n.part && isLimb(n.part.slot)))) continue;
-    if (n.item.type === 'text') { const [a, b] = at(inv(n.m), x, y); if (a > n.box[0] && a < n.box[2] && b > n.box[1] && b < n.box[3]) return n; continue; }
+    if (n.item.type === 'text' || (n.item.type === 'shape' && (n.item.kind === 'line' || n.item.kind === 'arrow'))) { const [a, b] = at(inv(n.m), x, y); if (a > n.box[0] && a < n.box[2] && b > n.box[1] && b < n.box[3]) return n; continue; }
     padCtx.setTransform(1, 0, 0, 1, 0, 0); padCtx.clearRect(0, 0, 1, 1); padCtx.setTransform(1, 0, 0, 1, -x + 0.5, -y + 0.5); n.draw(padCtx);
     if (padCtx.getImageData(0, 0, 1, 1).data[3] > 40) return n;
   }

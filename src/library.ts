@@ -115,8 +115,8 @@ export async function bundle(project: Project): Promise<Blob> {
 export async function unbundle(file: Blob): Promise<Project> {
   let b: Bundle; try { b = JSON.parse(await file.text()); } catch { throw new Error('That file is not a Meme Cat Factory project.'); }
   const p = b?.project, num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
-  if (b?.format !== 'meme-cat-factory' || !p || !Array.isArray(p.items) || !num(p.w) || !num(p.h) || p.w > 4096 || p.h > 4096 || p.w < 1 || p.h < 1 || !num(p.duration) || !p.bg || !p.shadow) throw new Error('That file is not a Meme Cat Factory project.');
-  if (!p.items.every((i) => ['cat', 'prop', 'text'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy].every(num) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
+  if (b?.format !== 'meme-cat-factory' || !p || !Array.isArray(p.items) || !num(p.w) || !num(p.h) || p.w > 4096 || p.h > 4096 || p.w < 1 || p.h < 1 || !num(p.duration) || !p.bg || !p.shadow || !p.crunch) throw new Error('That file is not a Meme Cat Factory project.');
+  if (!p.items.every((i) => ['cat', 'prop', 'text', 'shape'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy].every(num) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
   for (const a of b.assets ?? []) if (!lib.assets.has(a.id) && /^data:image\/(png|jpeg|webp|gif);base64,/.test(a.data)) await addAsset(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
   for (const k of b.packs ?? []) if (!lib.packs.has(k.id) && Array.isArray(k.parts)) await savePack(k);
   return p;

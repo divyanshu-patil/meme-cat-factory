@@ -1,9 +1,9 @@
 // Editor state: the open project, undo history, selection and the play clock.
 import { useSyncExternalStore } from 'react';
-import { addAsset, artVersion, lib, onArt, saveProject, savePrefs, touchRecent } from './library.ts';
+import { addAsset, artVersion, facesOf, lib, onArt, savePrefs, saveProject, touchRecent, viewsOf } from './library.ts';
 import type { Moment, Sel } from './render.ts';
 import { FULL } from './render.ts';
-import { type Cat, type Item, type Part, type Project, type Prop, type Xf, TEMPLATES, makeProp, propAt, setKey, snapshot, tween } from './scene.ts';
+import { type Cat, type Item, type Part, type Project, type Prop, type Xf, TEMPLATES, makeCat, makeProp, propAt, restOrder, setKey, snapshot, tween, uid } from './scene.ts';
 
 export interface State { project: Project; sel: Sel | null; time: number; playing: boolean; past: Project[]; future: Project[]; saved: 'saved' | 'saving' | 'failed'; note: { text: string; bad?: boolean; id: number } | null }
 let state: State = { project: TEMPLATES[0].make(), sel: null, time: 0, playing: false, past: [], future: [], saved: 'saved', note: null };
@@ -73,3 +73,38 @@ export async function addPicture(file: Blob, name: string, o: Partial<Prop> = {}
   const a = await addAsset(file, name.replace(/\.\w+$/, '') || 'Picture', 'prop'), c = await createImageBitmap(file), { w, h } = state.project, k = Math.min(1, (w * 0.7) / c.width, (h * 0.7) / c.height); c.close();
   const q: Prop = { ...propAt(a.id, { x: w / 2, y: h / 2 }), name: a.name, sx: k, sy: k, ...o }; edit((p) => p.items.push(q)); set({ sel: { item: q.id } }); touchRecent('prop:' + a.id); return q;
 }
+
+/** Same scene position, different cat. Falls back only when the new cat has no art for the angle or expression. */
+export function swapCat(char: string) {
+  const cat = activeCat(state.project, state.sel); touchRecent('cat:' + char);
+  if (!cat) return insertCat(char);
+  const views = viewsOf(char), view = views.includes(cat.view) ? cat.view : (views[0] ?? 'front'), faces = facesOf(char, view);
+  edit((p) => { const c = catIn(p, cat.id); c.char = char; if (c.view !== view) turn(c, view); if (!faces.has(c.face)) c.face = 'blank'; }); set({ sel: { item: cat.id } });
+}
+export function insertCat(char: string) {
+  const { project: p } = state, n = p.items.filter((i) => i.type === 'cat').length, k = Math.min(p.w, p.h * 0.95) / 1080, view = viewsOf(char)[0] ?? 'front', cat = makeCat(char, { view, x: p.w * (n ? 0.74 : 0.5), y: p.h / 2 + 150 * k, sx: k * (n ? 0.72 : 1) }); touchRecent('cat:' + char);
+  edit((q) => { const first = q.items.find((i) => i.type === 'cat'); if (n === 1 && first && Math.abs(first.x - p.w / 2) < 60 && !first.keys?.length) { first.x = p.w * 0.27; first.sx *= 0.72; first.sy *= 0.72; } q.items.push(cat); }); set({ sel: { item: cat.id } });
+}
+/** Changes the camera angle but keeps the pose. */
+export function turn(c: Cat, view: Cat['view']) {
+  const from = restOrder(c.view), was = c.parts.map((q) => q.slot), untouched = from.every((s, i) => was[i] === s); c.view = view;
+  if (untouched) { const o = restOrder(view); c.parts.sort((a, b) => o.indexOf(a.slot) - o.indexOf(b.slot)); }
+}
+export function duplicate(s: Sel) {
+  const i = itemOf(state.project, s), q = partOf(i, s); if (!i) return;
+  if (q) { const copy: Part = { ...structuredClone(q), id: uid(), x: q.x + 40, y: q.y + 20 }; edit((p) => { const c = catIn(p, i.id), k = c.parts.findIndex((o) => o.id === q.id); c.parts.splice(k + 1, 0, copy); }); set({ sel: { item: i.id, part: copy.id } }); return; }
+  const copy = structuredClone(i); copy.id = uid(); if (!(copy.type === 'prop' && copy.attach)) { copy.x += 60; copy.y += 30; copy.keys?.forEach((k) => { k.x += 60; k.y += 30; }); } else { copy.x += 24; copy.y += 24; }
+  const extra: Item[] = [copy];
+  if (copy.type === 'cat') { const ids = new Map(copy.parts.map((p) => [p.id, uid()])); for (const p of copy.parts) p.id = ids.get(p.id)!; for (const h of heldBy(state.project, i as Cat)) extra.push({ ...structuredClone(h), id: uid(), attach: { cat: copy.id, part: ids.get(h.attach!.part)! } }); }
+  edit((p) => p.items.push(...extra)); set({ sel: { item: copy.id } });
+}
+const LAYERS = ['back', 'part', 'neck', 'top'] as const;
+export function arrange(s: Sel, by: 1 | -1) {
+  edit((p) => {
+    const i = itemOf(p, s)!; const hop = <T,>(l: T[], v: T) => { const a = l.indexOf(v), b = a + by; if (b >= 0 && b < l.length) [l[a], l[b]] = [l[b], l[a]]; };
+    if (i.type === 'cat' && s.part) hop(i.parts, i.parts.find((q) => q.id === s.part)!);
+    else if (i.type === 'prop' && i.attach) i.layer = LAYERS[Math.min(3, Math.max(0, LAYERS.indexOf(i.layer ?? 'part') + by))];
+    else { const loose = p.items.filter((o) => !(o.type === 'prop' && o.attach)), held = p.items.filter((o) => o.type === 'prop' && o.attach); hop(loose, i); p.items = [...loose, ...held]; }
+  });
+}
+export const flag = (s: Sel, key: 'hidden' | 'locked') => edit((p) => { const o = target(p, s); if (o) o[key] = !o[key]; });
