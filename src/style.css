@@ -149,6 +149,7 @@ progress { flex: 1; accent-color: var(--bean-deep); }
 .studio-view { grid-area: view; position: relative; overflow: hidden; touch-action: none; cursor: crosshair; } .studio-view.brushy { cursor: none; }
 .studio-options { grid-area: options; background: var(--paper); overflow-y: auto; } .stack-buttons { display: grid; gap: 6px; } .stack-buttons button { text-align: left; }
 
+.cut-bar { position: absolute; inset: auto auto 18px 50%; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; background: var(--paper); border-radius: 14px; box-shadow: 0 4px 18px rgb(34 27 49 / .18); white-space: nowrap; cursor: default; }
 .toast { position: fixed; inset: auto auto 26px 50%; transform: translateX(-50%); margin: 0; border: 0; background: var(--ink); color: #fff; border-radius: 99px; padding: 10px 20px; max-width: min(620px, 92vw); z-index: 9; } .toast.bad { background: var(--bean-deep); border-radius: 14px; }
 
 @media (max-width: 1180px) { .app, .app.animated { grid-template-columns: min(var(--shelf), 30vw) minmax(0, 1fr) min(var(--inspector), 30vw); } .top h1, .saved.saved { display: none; } .export { grid-template-columns: 1fr; } .pack { grid-template-columns: 1fr; } }

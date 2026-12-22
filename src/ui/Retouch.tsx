@@ -10,7 +10,7 @@ const TOOLS = {
   move: ['Move', 'move', 'Drag to move the selection, or the whole picture.'],
   rect: ['Box select', 'rect', 'Drag a box. Hold Shift to add, Option (Alt) to subtract.'],
   ellipse: ['Oval select', 'ellipse', 'Drag an oval. Hold Shift to add, Option (Alt) to subtract.'],
-  lasso: ['Lasso cut-out', 'lasso', 'Draw around what you want, then choose Cut out.'],
+  lasso: ['Lasso cut-out', 'lasso', 'Draw around what you want, or click point by point and finish on the first one. Then choose Cut out.'],
   wand: ['Magic wand', 'wand', 'Click an area to select everything of a similar colour.'],
   brush: ['Brush', 'brush', 'Paint.'],
   fur: ['Fur brush', 'fur', 'Stroke in the direction the hair should lie.'],
@@ -47,18 +47,18 @@ class Doc {
   // the current stroke or live effect always redraws from `base`
   base: OffscreenCanvas | null = null; ink: OffscreenCanvas | null = null; selArt: OffscreenCanvas | null = null; edge: Uint32Array | null = null;
   flow: Liquid | null = null; from: OffscreenCanvas | null = null; src: Pixels | null = null; out: Pixels | null = null;
-  mesh: { pts: Pt[]; n: number; area: Rect; src: Pixels; rest: OffscreenCanvas | null; base: OffscreenCanvas } | null = null; source: Pt | null = null; path: Pt[] = [];
+  mesh: { pts: Pt[]; n: number; area: Rect; src: Pixels; rest: OffscreenCanvas | null; base: OffscreenCanvas } | null = null; source: Pt | null = null; path: Pt[] = []; /** the lasso is being clicked point by point */ open = false; /** selected, with nothing painted or changed since */ fresh = false;
   constructor(img: OffscreenCanvas) { this.img = img; }
   get w() { return this.img.width; } get h() { return this.img.height; }
   shot(): Shot { return { img: copyOf(this.img), sel: this.sel, flow: this.flow ? { ...this.flow, dx: this.flow.dx.slice(), dy: this.flow.dy.slice() } : undefined, from: this.from ?? undefined }; }
-  mark(s: Shot = this.shot()) { this.past.push(s); if (this.past.length > 24) this.past.shift(); this.future = []; }
-  step(a: Shot[], b: Shot[]) { const s = a.pop(); if (!s) return; b.push(this.shot()); this.img = copyOf(s.img); this.mesh = null; this.src = this.out = null; this.flow = s.flow ?? null; this.from = s.from ?? null; this.select(s.sel); }
+  mark(s: Shot = this.shot()) { this.fresh = false; this.past.push(s); if (this.past.length > 24) this.past.shift(); this.future = []; }
+  step(a: Shot[], b: Shot[]) { const s = a.pop(); if (!s) return; b.push(this.shot()); this.img = copyOf(s.img); this.mesh = null; this.path = []; this.open = false; this.src = this.out = null; this.flow = s.flow ?? null; this.from = s.from ?? null; this.select(s.sel); }
   select(m: Mask | null) {
-    this.sel = m && bounds(m, this.w) ? m : null; this.selArt = this.sel && maskCanvas(this.sel, this.w, this.h); this.edge = null; if (!this.sel) return;
+    this.sel = m && bounds(m, this.w) ? m : null; this.selArt = this.sel && maskCanvas(this.sel, this.w, this.h); this.edge = null; this.fresh = !!this.sel; if (!this.sel) return;
     const e: number[] = [], { w, h } = this, s = this.sel; for (let k = 0; k < s.length; k++) if (s[k] > 127) { const x = k % w; if (x === 0 || x === w - 1 || k < w || k >= w * (h - 1) || s[k - 1] < 128 || s[k + 1] < 128 || s[k - w] < 128 || s[k + w] < 128) e.push(k); } this.edge = Uint32Array.from(e);
   }
   /** Leaves liquify and warp, keeping what they did. */
-  settle() { this.flow = null; this.from = null; this.src = this.out = null; this.mesh = null; this.base = this.ink = null; }
+  settle() { this.flow = null; this.from = null; this.src = this.out = null; this.mesh = null; this.base = this.ink = null; this.path = []; this.open = false; }
 }
 
 export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: RetouchTool; onClose: () => void }) {
@@ -119,7 +119,7 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
     if (tool === 'fill') { d.mark(); d.base = copyOf(d.img); const m = wand(read(d.img), p[0], p[1], o.tolerance, o.connected); d.ink = maskCanvas(grow(m, d.w, d.h, 1), d.w, d.h); const x = ctxOf(d.ink); x.globalCompositeOperation = 'source-in'; x.fillStyle = o.color; x.fillRect(0, 0, d.w, d.h); lay(d); d.base = d.ink = null; act.current = null; redraw(true); return; }
     if (tool === 'clone' && (e.altKey || !d.source)) { d.source = p; act.current = null; if (!e.altKey) say('Copying from here. Now paint somewhere else.'); redraw(true); return; }
     if (tool === 'warp') { const m = d.mesh; if (!m) return; const g = m.pts.reduce((b, q, i) => (hypot(q[0] - p[0], q[1] - p[1]) < hypot(m.pts[b][0] - p[0], m.pts[b][1] - p[1]) ? i : b), 0); a.grab = g; a.before = d.shot(); return; }
-    if (['rect', 'ellipse', 'lasso'].includes(tool)) { d.path = [p]; return; }
+    if (['rect', 'ellipse', 'lasso'].includes(tool)) { if (d.open) d.path.push(p); else d.path = [p]; return; }
     if (tool === 'adjust' || tool === 'lowres') { act.current = null; return; }
     a.before = d.shot(); d.base = copyOf(d.img); d.ink = new OffscreenCanvas(d.w, d.h); if (tool === 'fur') d.src = read(d.img); if (tool === 'smudge' || tool === 'local') d.out = read(d.img);
     if (brushy(tool)) { strokeTo(d, p, [p[0] + 0.01, p[1]]); redraw(); }
@@ -137,10 +137,16 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
   }
   function up() {
     const d = doc.current, a = act.current; act.current = null; if (!d || !a || a.pan) return;
-    if (['rect', 'ellipse', 'lasso'].includes(tool)) { const small = hypot(a.last[0] - a.start[0], a.last[1] - a.start[1]) < 3 && d.path.length < 4; d.mark(); act.current = a; d.select(small ? null : combine(d.sel, picked(d, a.start, a.last, tool === 'lasso' ? 'path' : (tool as 'rect')), how())); act.current = null; d.path = []; }
-    else if (a.before) { d.mark(a.before); if (tool === 'move' && d.sel) { const dx = round(a.last[0] - a.start[0]), dy = round(a.last[1] - a.start[1]), m = new Uint8Array(d.sel.length); for (let k = 0; k < m.length; k++) if (d.sel[k]) { const x = (k % d.w) + dx, y = floor(k / d.w) + dy; if (x >= 0 && y >= 0 && x < d.w && y < d.h) m[y * d.w + x] = d.sel[k]; } d.select(m); } }
+    if (tool === 'lasso') {
+      const [f, l] = [d.path[0], d.path.at(-1)!], near = hypot(l[0] - f[0], l[1] - f[1]) * cam.current.z < 12, still = hypot(a.last[0] - a.start[0], a.last[1] - a.start[1]) * cam.current.z < 4;
+      if (d.open ? !(near && d.path.length > 3) : still && d.path.length < 6) { d.open = true; redraw(true); return; } loop(a); return;
+    }
+    if (['rect', 'ellipse'].includes(tool)) { const small = hypot(a.last[0] - a.start[0], a.last[1] - a.start[1]) < 3 && d.path.length < 4; if (small && !d.sel) return; d.mark(); act.current = a; d.select(small ? null : combine(d.sel, picked(d, a.start, a.last, tool as 'rect'), how())); act.current = null; d.path = []; }
+    else if (a.before) { d.mark(a.before); if (tool === 'move' && d.sel) { const dx = round(a.last[0] - a.start[0]), dy = round(a.last[1] - a.start[1]), m = new Uint8Array(d.sel.length); for (let k = 0; k < m.length; k++) if (d.sel[k]) { const x = (k % d.w) + dx, y = floor(k / d.w) + dy; if (x >= 0 && y >= 0 && x < d.w && y < d.h) m[y * d.w + x] = d.sel[k]; } d.select(m); d.fresh = false; } }
     d.base = d.ink = null; if (tool !== 'liquify') { d.src = d.out = null; } redraw(true);
   }
+  /** Closes the lasso and selects what is inside it. */
+  const loop = (a: typeof act.current = null) => { const d = doc.current; if (!d) return; if (d.path.length > 2) { d.mark(); act.current = a; d.select(combine(d.sel, picked(d, d.path[0], d.path[0], 'path'), how())); act.current = null; } d.path = []; d.open = false; redraw(true); };
   const bend = (d: Doc) => { const m = d.mesh!, out = blank(d.w, d.h); warp(m.src, m.pts, m.n, m.area, out); write(d.img, out); if (m.rest) { const x = ctxOf(d.img); x.globalCompositeOperation = 'destination-over'; x.drawImage(m.rest, 0, 0); x.globalCompositeOperation = 'source-over'; } };
   const preset = (f: (u: number, v: number) => Pt) => { const d = doc.current; if (!d) return; d.mark(); if (!d.mesh || d.mesh.n < 4) { d.mesh = null; opt('grid', 5); openMesh(5); } const m = d.mesh!; m.pts = m.pts.map((_, k) => { const u = (k % (m.n + 1)) / m.n, v = floor(k / (m.n + 1)) / m.n, [x, y] = f(u, v); return [m.area[0] + (u + x) * m.area[2], m.area[1] + (v + y) * m.area[3]]; }); bend(d); redraw(true); };
   /** Sliders that recolour the whole picture or selection, always from the untouched version. */
@@ -172,7 +178,7 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
     x.restore(); const { tool: t, o: q } = live.current, S = (p: Pt): Pt => [cx + p[0] * z, cy + p[1] * z], a = act.current;
     const both = (draw: () => void) => { x.lineWidth = 3; x.strokeStyle = 'rgba(23,19,31,.75)'; draw(); x.lineWidth = 1.4; x.strokeStyle = '#fff'; draw(); };
     if (a && !a.pan && (t === 'rect' || t === 'ellipse')) { const [p, r] = [S(a.start), S(a.last)]; both(() => { x.beginPath(); if (t === 'rect') x.rect(p[0], p[1], r[0] - p[0], r[1] - p[1]); else x.ellipse((p[0] + r[0]) / 2, (p[1] + r[1]) / 2, abs(r[0] - p[0]) / 2, abs(r[1] - p[1]) / 2, 0, 0, 7); x.stroke(); }); }
-    if (a && t === 'lasso' && d.path.length > 1) both(() => { x.beginPath(); d.path.forEach((p, i) => (i ? x.lineTo(...S(p)) : x.moveTo(...S(p)))); x.stroke(); });
+    if (t === 'lasso' && (d.open || (a && d.path.length > 1))) { both(() => { x.beginPath(); d.path.forEach((p, i) => (i ? x.lineTo(...S(p)) : x.moveTo(...S(p)))); if (d.open && hover.current) x.lineTo(...S(hover.current)); x.stroke(); }); if (d.open) { x.beginPath(); x.arc(...S(d.path[0]), 6.5, 0, 7); x.fillStyle = '#f4799a'; x.fill(); x.strokeStyle = '#fff'; x.lineWidth = 2; x.stroke(); } }
     if (t === 'warp' && d.mesh) { const { pts, n } = d.mesh; both(() => { x.beginPath(); for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { const p = S(pts[j * (n + 1) + i]); if (i < n) { x.moveTo(...p); x.lineTo(...S(pts[j * (n + 1) + i + 1])); } if (j < n) { x.moveTo(...p); x.lineTo(...S(pts[(j + 1) * (n + 1) + i])); } } x.stroke(); }); for (const p of pts) { x.beginPath(); x.arc(...S(p), 6.5, 0, 7); x.fillStyle = '#f4799a'; x.fill(); x.strokeStyle = '#fff'; x.lineWidth = 2; x.stroke(); } }
     if (t === 'clone' && d.source) both(() => { const p = S(d.source!); x.beginPath(); x.moveTo(p[0] - 9, p[1]); x.lineTo(p[0] + 9, p[1]); x.moveTo(p[0], p[1] - 9); x.lineTo(p[0], p[1] + 9); x.stroke(); });
     if (brushy(t) && hover.current) both(() => { x.beginPath(); x.arc(...S(hover.current!), max(2, (q.size / 2) * z), 0, 7); x.stroke(); });
@@ -188,6 +194,7 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
   function keys(e: React.KeyboardEvent) {
     const typing = (e.target as HTMLElement).matches('input:not([type=range]):not([type=checkbox]):not([type=radio]),textarea,select'); e.stopPropagation();
     if (e.code === 'Space' && !(e.target as HTMLElement).closest('button,input')) { space.current = true; e.preventDefault(); return; } if (typing) return; const k = e.key.toLowerCase();
+    if (k === 'enter' && !(e.target as HTMLElement).closest('button') && (doc.current?.open || doc.current?.sel)) { e.preventDefault(); if (doc.current.open) loop(); else cut('keep'); return; }
     if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); (e.shiftKey ? redo : undo)(); } else if ((e.metaKey || e.ctrlKey) && k === 'a') { e.preventDefault(); act1((d) => new Uint8Array(d.w * d.h).fill(255)); } else if ((e.metaKey || e.ctrlKey) && k === 'd') { e.preventDefault(); act1(() => null); } else if (e.metaKey || e.ctrlKey) return;
     else if (k === '[' || k === ']') opt('size', max(2, min(600, round(o.size * (k === ']' ? 1.2 : 1 / 1.2))))); else if ((k === 'delete' || k === 'backspace') && doc.current?.sel) cut('erase'); else if (KEYS[k]) choose(KEYS[k]);
   }
@@ -195,14 +202,16 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
   const act1 = (f: (d: Doc) => Mask | null) => { const d = doc.current; if (!d) return; d.mark(); d.select(f(d)); if (tool === 'warp') openMesh(o.grid); redraw(true); };
   const cut = (what: 'keep' | 'erase' | 'lift' | 'copy') => {
     const d = doc.current; if (!d?.sel || !subject) return; const m = feather(d.sel, d.w, d.h, soft), piece = read(d.img); applyMask(piece, m);
-    if (what === 'lift' || what === 'copy') { const b = bounds(alphaMask(piece), d.w); if (!b) return say('Nothing is selected there', true); const all = new OffscreenCanvas(d.w, d.h), c = new OffscreenCanvas(b[2], b[3]); write(all, piece); ctxOf(c).drawImage(all, -b[0], -b[1]); const w = subject.place(b[0] + b[2] / 2, b[1] + b[3] / 2); guard(add(c, 'Cut-out', w.x, w.y, w.k, { rot: w.rot }).then(() => say('Added the cut-out to your meme and My pictures'))); if (what === 'copy') return; }
+    if (what === 'lift' || what === 'copy') { const b = bounds(alphaMask(piece), d.w); if (!b) return say('Nothing is selected there', true); const all = new OffscreenCanvas(d.w, d.h), c = new OffscreenCanvas(b[2], b[3]); write(all, piece); ctxOf(c).drawImage(all, -b[0], -b[1]); const w = subject.place(b[0] + b[2] / 2, b[1] + b[3] / 2); guard(add(c, 'Cut-out', w.x, w.y, w.k, { rot: w.rot }).then(() => say('Added the cut-out as its own layer'))); if (what === 'copy') { d.select(null); redraw(true); return; } }
     d.mark(); d.settle(); if (what === 'keep') write(d.img, piece); else { const rest = read(d.img); applyMask(rest, m, true); write(d.img, rest); } d.select(null); redraw(true);
   };
   async function save() {
-    const d = doc.current; if (!d || !subject) return; setBusy(true);
-    try { const b = bounds(alphaMask(read(d.img)), d.w); if (!b) throw new Error('The picture is empty, so there is nothing to save.'); const c = new OffscreenCanvas(b[2], b[3]); ctxOf(c).drawImage(d.img, -b[0], -b[1]); await subject.save(c, subject.px - b[0], subject.py - b[1]); say(`Saved ${subject.name.toLowerCase()}`); onClose(); } catch (e) { say(e instanceof Error ? e.message : 'That didn’t save', true); setBusy(false); }
+    const d = doc.current; if (!d || !subject) return; if (d.open) loop(); const cutting = pending(d); if (cutting) cut('keep'); setBusy(true);
+    try { const b = bounds(alphaMask(read(d.img)), d.w); if (!b) throw new Error('The picture is empty, so there is nothing to save.'); const c = new OffscreenCanvas(b[2], b[3]); ctxOf(c).drawImage(d.img, -b[0], -b[1]); await subject.save(c, subject.px - b[0], subject.py - b[1]); say(cutting ? 'Saved the cut-out' : `Saved ${subject.name.toLowerCase()}`); onClose(); } catch (e) { say(e instanceof Error ? e.message : 'That didn’t save', true); setBusy(false); }
   }
-  const leave = () => { if (!doc.current?.past.length || confirm('Close without saving your retouching?')) onClose(); };
+  /** Something is selected with a cut-out tool and nothing has been done with it, so saving means cutting it out. */
+  const pending = (d: Doc | null) => !!d && (d.fresh || d.open) && ['rect', 'ellipse', 'lasso', 'wand'].includes(tool);
+  const leave = () => { if (doc.current?.open) { doc.current.path = []; doc.current.open = false; redraw(true); return; } if (!doc.current?.past.length || confirm('Close without saving your retouching?')) onClose(); };
   const d = doc.current, has = !!d?.sel, picks = ['rect', 'ellipse', 'lasso', 'wand', 'move'].includes(tool), T = TOOLS[tool], tn = (k: keyof Tone, label: string, r = 100) => <Slider key={k} label={label} value={tone[k]} min={-r} max={r} step={1} neutral={0} show={k === 'hue' ? degrees : pixels} onChange={(v) => setToneTo(k, v)} />, lw = (k: 'jpeg' | 'fry' | 'noise' | 'colors', label: string) => <Slider key={k} label={label} value={low[k]} min={0} max={1} neutral={0} onChange={(v) => setLowTo({ [k]: v })} />;
 
   return (
@@ -211,9 +220,10 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
         <label className="field inline"><span>Editing</span><select value={which} onChange={(e) => { if (!doc.current?.past.length || confirm('Switch without saving your changes to this one?')) setWhich(+e.target.value); }}>{list.map((c, i) => <option key={i} value={i}>{c.name}</option>)}</select></label>
         {subject?.tip && <p>{subject.tip}</p>}<span className="gap" />
         <IconButton icon="undo" label="Undo" disabled={!d?.past.length} onClick={undo} /><IconButton icon="redo" label="Redo" disabled={!d?.future.length} onClick={redo} /><IconButton icon="fit" label="Fit to window" onClick={fit} />
-        <button type="button" onClick={leave}>Cancel</button><button type="button" className="primary" disabled={!subject || busy} onClick={() => void save()}>{busy ? 'Saving' : 'Save to meme'}</button></header>
+        <button type="button" onClick={leave}>Cancel</button><button type="button" className="primary" disabled={!subject || busy} onClick={() => void save()}>{busy ? 'Saving' : pending(d) ? 'Save cut-out' : 'Save to meme'}</button></header>
       <nav className="studio-tools" aria-label="Tools">{GROUPS.map(([name, ts]) => <div key={name} role="group" aria-label={name}><h3>{name}</h3>{ts.map((t) => <button key={t} type="button" aria-pressed={t === tool} onClick={() => choose(t)}><Icon name={TOOLS[t][1]} />{TOOLS[t][0]}</button>)}</div>)}</nav>
-      <div ref={wrap} className={`studio-view${brushy(tool) ? ' brushy' : ''}`} onPointerDown={down} onPointerMove={moveOn} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { hover.current = null; dirty.current = true; }}><canvas ref={view} />{!subject && <p className="empty">Opening the picture</p>}</div>
+      <div ref={wrap} className={`studio-view${brushy(tool) ? ' brushy' : ''}`} onPointerDown={down} onPointerMove={moveOn} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { hover.current = null; dirty.current = true; }}><canvas ref={view} />{!subject && <p className="empty">Opening the picture</p>}
+        {picks && (has || d?.open) && <div className="cut-bar" onPointerDown={(e) => e.stopPropagation()}>{d?.open ? <button type="button" className="primary" onClick={() => loop()}>Close the shape</button> : <><button type="button" className="primary" onClick={() => cut('keep')}>Cut out</button><button type="button" onClick={() => cut('erase')}>Erase</button><button type="button" onClick={() => cut('lift')}>Move to its own layer</button><button type="button" onClick={() => act1(() => null)}>Deselect</button></>}</div>}</div>
       <aside className="studio-options">
         <section className="section"><header><h3>{T[0]}</h3></header><p className="note">{T[2]}</p>
           {brushy(tool) && <Slider label="Brush size" value={o.size} min={2} max={tool === 'liquify' ? 600 : 400} step={1} show={pixels} onChange={(v) => opt('size', v)} />}
@@ -237,7 +247,7 @@ export function Retouch({ sel, first, onClose }: { sel: Sel | null; first: Retou
         <section className="section"><header><h3>Selection</h3></header>
           <div className="row wrap"><button type="button" onClick={() => act1((q) => invert(backdrop(read(q.img), o.tolerance)))} title="Selects everything except a plain background">Select subject</button><button type="button" onClick={() => act1((q) => new Uint8Array(q.w * q.h).fill(255))}>All</button><button type="button" disabled={!has} onClick={() => act1((q) => invert(q.sel!))}>Invert</button><button type="button" disabled={!has} onClick={() => act1((q) => grow(q.sel!, q.w, q.h, 3))}>Grow</button><button type="button" disabled={!has} onClick={() => act1((q) => grow(q.sel!, q.w, q.h, -3))}>Shrink</button><button type="button" disabled={!has} onClick={() => act1(() => null)}>Deselect</button></div>
           <Slider label="Soft edge" value={soft} min={0} max={40} step={1} neutral={0} show={pixels} onChange={setSoft} disabled={!has} />
-          <div className="stack-buttons"><button type="button" disabled={!has} onClick={() => cut('keep')}>Cut out: keep only this</button><button type="button" disabled={!has} onClick={() => cut('erase')}>Erase this</button><button type="button" disabled={!has} onClick={() => cut('lift')}>Move this to its own object</button><button type="button" disabled={!has} onClick={() => cut('copy')}>Copy this to its own object</button></div>
+          <div className="stack-buttons"><button type="button" disabled={!has} onClick={() => cut('keep')}>Cut out: keep only this</button><button type="button" disabled={!has} onClick={() => cut('erase')}>Erase this</button><button type="button" disabled={!has} onClick={() => cut('lift')}>Move this to its own layer</button><button type="button" disabled={!has} onClick={() => cut('copy')}>Copy this to its own layer</button></div>
           {!has && <p className="note">Nothing selected, so tools affect the whole picture.</p>}
         </section>
       </aside>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { addFx, addPicture, arrange, duplicate, edit, get, guard, move, open, redo, remove, say, saveNow, set, shown, undo, unsaved, useEditor, useArt } from './editor.ts';
+import { addFx, aim, addPicture, arrange, duplicate, edit, get, guard, move, open, redo, remove, say, saveNow, set, shown, undo, unsaved, useEditor, useArt } from './editor.ts';
 import { bundle, listProjects, removeProject, unbundle } from './library.ts';
 import { type Project, TEXT_STYLES, blankProject, clampSize, makeShape, makeText, uid } from './scene.ts';
 import { Dialog, Icon, IconButton, type IconName, Splitter, download, pickFiles } from './ui/bits.tsx';
@@ -75,7 +75,7 @@ export function App() {
       {dialog?.kind === 'projects' && <Projects onClose={close} />}
       {dialog?.kind === 'preview' && <Preview onClose={close} />}
       {dialog?.kind === 'pack' && <PackDialog pack={dialog.pack} head={dialog.head} onClose={close} />}
-      {dialog?.kind === 'retouch' && <Retouch sel={sel} first={dialog.tool} onClose={close} />}
+      {dialog?.kind === 'retouch' && <Retouch sel={aim(get().project, sel)} first={dialog.tool} onClose={close} />}
       {note && <p className={`toast${note.bad ? ' bad' : ''}`} role={note.bad ? 'alert' : 'status'} popover="manual" ref={(e) => { e?.showPopover?.(); }} key={note.id}>{note.text}</p>}
     </div>
   );
