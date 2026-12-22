@@ -29,7 +29,7 @@ function pump() {
 function baked(job: Job): Sprite | undefined {
   const key = JSON.stringify(job), s = recall(key); if (s) return s;
   misses++; if (!sent.has(key)) { waiting.delete(key); waiting.set(key, job); }
-  const rough = job.kind === 'object' && job.res > SMALL ? baked({ ...job, res: SMALL }) : undefined; pump(); return rough; // big props take seconds, so a coarse one stands in; it still counts as missing, so exports wait
+  const rough = job.kind !== 'part' && job.res > SMALL ? baked({ ...job, res: SMALL }) : undefined; pump(); return rough; // big props take seconds, so a coarse one stands in; it still counts as missing, so exports wait
 }
 /** Draws until every picture it needs has loaded. */
 export async function settle(draw: () => void) {
@@ -182,6 +182,8 @@ function tailor(cat: Cat, slot: Slot, spec: PropSpec): Mat {
     if (l && r2 && abs(cos(a)) > 0.5) { const [z, e] = EYEWEAR.get(spec.id)!; sx = (r2.ax - l.ax) / (2 * e * w * cos(a)); x = (l.ax + r2.ax) / 2 - z * sin(a) * sx; } // one lens over each eye
     else if (abs(cos(a)) < 0.5) { const s = eyeSpots(cat)![0], [z, e] = EYEWEAR.get(spec.id)!; x = s.x + Math.sign(a) * s.rx * 0.5 - (abs(cos(a)) * -Math.sign(a) * e * w + z * sin(a)) * sx; } // from the side, just in front of the eye
   }
+  const lips = spec.id === 'receipt' && realPart(base, 'mouth', cat.view); if (lips) { x = lips.ax - 178 * sin(VIEWS[cat.view]) * sx; y = lips.ay + LIPS + 62 * sy; }
+  if (spec.id === 'strap') { x += (1 - 0.91) * sx * (m[0] + m[2]) / 2; sx *= 0.91; } // their foreheads are narrower than Mochi's
   if (slot === 'torso' && NECKWEAR.has(spec.id)) { about(1.25, (b[0] + b[2]) / 2, b[1]); y += NECKWEAR.get(spec.id)!; } // their chins sit lower than Mochi's
   if (spec.layer === 'back') about(1.18, (b[0] + b[2]) / 2, b[1]);
   return [sx, 0, 0, sy, x, y];
@@ -191,7 +193,7 @@ function between(cat: Cat): [number, number] | undefined {
   const r = realPart(baseOf(cat.char), 'head', cat.view), b = r?.cut && picture(r.asset) && fromAsset(r.asset, r.px, r.py, 1 / r.size)?.box; if (!b) return undefined; const a = VIEWS[cat.view], pad = (b[2] - b[0]) * 0.05, far = 1e4;
   return [a < 0 ? -far : b[0] + pad * (a ? 1.5 : 0.6), a > 0 ? far : b[2] - pad * (a ? 1.5 : 0.6)];
 }
-const MOCHI = { crown: -372, eyes: -154 }, /** how far in front of the head the lenses sit, and how far apart */ EYEWEAR = new Map([['glasses', [208, 100]], ['shades', [208, 100]], ['slim', [214, 92]]]), NECKWEAR = new Map([['scarf', 34], ['bowtie', 66], ['tie', 34]]);
+const MOCHI = { crown: -372, eyes: -154 }, /** from the middle of a muzzle down to where the mouth opens */ LIPS = 12, /** how far in front of the head the lenses sit, and how far apart */ EYEWEAR = new Map([['glasses', [208, 100]], ['shades', [208, 100]], ['slim', [214, 92]], ['snorkel', [226, 124]]]), NECKWEAR = new Map([['scarf', 34], ['bowtie', 66], ['tie', 34]]);
 /** Where tears fall from. */
 const eyeSpots = (cat: Cat): EyeSpot[] | undefined => (isReal(cat.char) ? (['eyeL', 'eyeR'] as const).flatMap((s) => { const r = realPart(baseOf(cat.char), s, cat.view); return r ? [{ x: r.ax, y: r.ay, rx: ((r.cut.box[2] - r.cut.box[0]) / 2) * r.size * UP, ry: ((r.cut.box[3] - r.cut.box[1]) / 2) * r.size * UP }] : []; }) : undefined);
 /** Moves the whole object about its feet. */
@@ -215,7 +217,7 @@ function catNodes(p: Project, cat0: Cat, { t, res, still }: Moment): { nodes: No
   const propNode = (w: Prop, base: Mat, slot?: Slot, bendInfo?: { bend: number; dir: number; sprite?: Sprite }): Node => {
     const spec = propById[w.asset], o = tw(w), s = propSprite(w, res, cat, slot); let m = mul(spec?.fit && real && slot ? mul(base, tailor(turned(cat, slot), slot, spec)) : base, mat(o));
     if (bendInfo?.sprite && !spec?.fit) m = mul(mul(base, bent(bendInfo.bend, bendInfo.dir, bendInfo.sprite, w.y)), mat(o));
-    return { item: w, slot, m, sprite: s, box: s?.box ?? NOBOX, draw: (c) => { if (!s) return; c.save(); const e = real && spec && EYEWEAR.has(spec.id) && between(hc); if (e) { c.transform(...base); c.beginPath(); c.rect(e[0], -2000, e[1] - e[0], 4000); c.clip(); c.transform(...inv(base)); } c.transform(...m); put(c, s, spec?.fit ? (bendInfo?.bend ?? 0) : 0, bendInfo?.dir); if (spec?.label && w.text) label(c, w.text, spec.label); c.restore(); } };
+    return { item: w, slot, m, sprite: s, box: s?.box ?? NOBOX, draw: (c) => { if (!s) return; c.save(); const e = real && spec && EYEWEAR.has(spec.id) && spec.id !== 'snorkel' && between(hc); if (e) { c.transform(...base); c.beginPath(); c.rect(e[0], -2000, e[1] - e[0], 4000); c.clip(); c.transform(...inv(base)); } c.transform(...m); put(c, s, spec?.fit ? (bendInfo?.bend ?? 0) : 0, bendInfo?.dir); if (spec?.label && w.text) label(c, w.text, spec.label); c.restore(); } };
   };
   const pieces = (q: Part, layer: 'back' | 'part') => {
     for (const w of worn) {
@@ -229,8 +231,8 @@ function catNodes(p: Project, cat0: Cat, { t, res, still }: Moment): { nodes: No
   if (hc !== cat) { const all = order.filter((q) => q.slot === 'head' || onHead(q.slot)), l = restOrder(hc.view, real), sorted = [...all].sort((a, b) => l.indexOf(a.slot) - l.indexOf(b.slot)); order = order.map((q) => (all.includes(q) ? sorted.shift()! : q)); } // the far ear changes sides
   let neck = false; const face = order.findLast((q) => q.slot === 'head' || (onHead(q.slot) && mats.get(q.id)!.sprite)), heads = order.filter((q) => q.slot === 'head'); // glasses go on after the eyes
   for (const q of order) {
-    const info = mats.get(q.id)!; if ((q.slot === 'head' || onHead(q.slot)) && !neck) { later('neck'); neck = true; }
-    pieces(q, 'back');
+    const info = mats.get(q.id)!; if ((q.slot === 'head' || onHead(q.slot)) && !neck) { later('neck'); neck = true; for (const h of heads) pieces(h, 'back'); } // behind the ears too
+    if (q.slot !== 'head') pieces(q, 'back');
     const s = info.sprite; if (s) nodes.push({ item: cat0, part: q, slot: q.slot, m: info.m, sprite: s, box: s.box, draw: (c) => { c.save(); c.transform(...info.m); put(c, s, info.bend, info.dir); if (!real && q.slot === 'head' && frame.tears !== null && hc.view !== 'rear') tears(c, s.eyes ?? [-1, 1].map((e) => ({ x: (s.box[0] + s.box[2]) / 2 + e * (s.box[2] - s.box[0]) * 0.2, y: s.box[1] + (s.box[3] - s.box[1]) * 0.6, rx: 40, ry: 40 })), frame.tears); c.restore(); } });
     if (q.slot !== 'head') pieces(q, 'part');
     if (q === face) {
