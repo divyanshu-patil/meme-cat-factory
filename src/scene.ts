@@ -14,7 +14,7 @@ export interface Part extends Xf { id: string; slot: Slot; /** the cat this part
 export interface Motion { id: MotionId; speed: number; amount: number }
 interface Base extends Xf { id: string; hidden?: boolean; locked?: boolean; keys?: Key[]; motions?: Motion[] }
 export interface Body { head: number; bellyW: number; bellyH: number; paws: number; tail: number }
-export interface Cat extends Base { type: 'cat'; char: string; view: View; face: Face; eyes: Eyes; body: Body; /** how the pose tilts and squashes the whole body; the belly's own numbers move only the belly */ lean: Xf; parts: Part[]; motions: Motion[]; pose?: string }
+export interface Cat extends Base { type: 'cat'; char: string; view: View; /** where the head is turned, when not the same way as the body */ look?: View; face: Face; eyes: Eyes; body: Body; /** how the pose tilts and squashes the whole body; the belly's own numbers move only the belly */ lean: Xf; parts: Part[]; motions: Motion[]; pose?: string }
 export interface Prop extends Base { type: 'prop'; asset: string; name?: string; color?: string; text?: string; attach?: { cat: string; part: string }; layer?: Layer; paint?: Record<string, Paint>; /** casts a floor shadow */ grounded?: boolean }
 export interface Caption extends Base { type: 'text'; text: string; font: string; size: number; align: 'left' | 'center' | 'right'; color: string; outline: number; outlineColor: string; caps?: boolean; /** wrap to this width; 0 or missing keeps typed line breaks only */ wrap?: number; /** highlight behind the words */ box?: string }
 export type ShapeKind = 'rect' | 'ellipse' | 'bubble' | 'arrow' | 'line';
@@ -26,12 +26,12 @@ export interface Backdrop { type: 'color' | 'gradient' | 'image' | 'none'; a: st
 export interface Project {
   id: string; name: string; w: number; h: number; bg: Backdrop;
   shadow: { on: boolean; opacity: number; size: number; blur: number };
-  items: Item[]; animated: boolean; duration: number; loop: boolean; updated: number;
+  items: Item[]; animated: boolean; duration: number; loop: boolean; updated: number; /** format, see `upgrade` */ v?: number;
 }
 
 export const FACE_NAMES: Record<Face, string> = { blank: 'Blank', happy: 'Happy', sad: 'Sad', embarrassed: 'Embarrassed', angry: 'Angry', confused: 'Confused', sleepy: 'Sleepy', shocked: 'Shocked', bored: 'Bored', asleep: 'Asleep' };
 export const VIEW_NAMES: Record<View, string> = { front: 'Front', 'front-left': 'Three-quarter left', 'front-right': 'Three-quarter right', left: 'Side left', right: 'Side right', rear: 'Behind' };
-export const SLOT_NAMES: Record<Slot, string> = { head: 'Head', torso: 'Belly', armL: 'Left paw', armR: 'Right paw', footL: 'Left foot', footR: 'Right foot', tail: 'Tail', earL: 'Left ear', earR: 'Right ear', eyeL: 'Left eye', eyeR: 'Right eye', mouth: 'Nose and mouth' };
+export const SLOT_NAMES: Record<Slot, string> = { head: 'Head', torso: 'Belly', armL: 'Left paw', armR: 'Right paw', footL: 'Left foot', footR: 'Right foot', tail: 'Tail', earL: 'Left ear', earR: 'Right ear', eyeL: 'Left eye', eyeR: 'Right eye', mouth: 'Mouth', nose: 'Nose' };
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-3);
 export const xf = (o: Partial<Xf> = {}): Xf => ({ x: 0, y: 0, rot: 0, sx: 1, sy: 1, ...o });
@@ -55,7 +55,7 @@ export function joint(slot: Slot, view: View): [number, number] {
 /** Back to front. Photoreal cats have separate ears, eyes and muzzle around the head. */
 export function restOrder(view: View, real = false): Slot[] {
   // their paws are cut flat at the top, so the belly covers them
-  if (real) return [...restOrder(view).filter((s) => s === 'tail' && view !== 'rear'), ...restOrder(view).filter((s) => s.startsWith('foot')), ...restOrder(view).filter((s) => !s.startsWith('foot') && (s !== 'tail' || view === 'rear'))].flatMap((s): Slot[] => (s !== 'head' ? [s] : view === 'left' ? ['earL', 'head', 'earR', 'eyeL', 'eyeR', 'mouth'] : view === 'right' ? ['earR', 'head', 'earL', 'eyeR', 'eyeL', 'mouth'] : ['earL', 'earR', 'head', 'eyeL', 'eyeR', 'mouth']));
+  if (real) return [...restOrder(view).filter((s) => s === 'tail' && view !== 'rear'), ...restOrder(view).filter((s) => s.startsWith('foot')), ...restOrder(view).filter((s) => !s.startsWith('foot') && (s !== 'tail' || view === 'rear'))].flatMap((s): Slot[] => (s !== 'head' ? [s] : view === 'left' ? ['earL', 'head', 'earR', 'eyeL', 'eyeR', 'mouth', 'nose'] : view === 'right' ? ['earR', 'head', 'earL', 'eyeR', 'eyeL', 'mouth', 'nose'] : ['earL', 'earR', 'head', 'eyeL', 'eyeR', 'mouth', 'nose']));
   if (view === 'rear') return ['footL', 'footR', 'armL', 'armR', 'torso', 'tail', 'head'];
   if (view === 'left') return ['tail', 'armL', 'footL', 'torso', 'footR', 'armR', 'head'];
   if (view === 'right') return ['tail', 'armR', 'footR', 'torso', 'footL', 'armL', 'head'];
@@ -69,8 +69,12 @@ export function rest(slot: Slot, view: View): { rot: number; bend: number } {
 }
 /** The angle a part rests at before any posing. */
 export const restRot = (cat: Cat, q: Part) => (isReal(cat.char) ? (realPart(q.from ?? baseOf(cat.char), q.slot, cat.view)?.lean ?? 0) : rest(q.slot, cat.view).rot);
+/** The angle a part is seen from: the head and face can turn away from the body. */
+export const facing = (cat: Cat, slot: Slot): View => (cat.look && (slot === 'head' || onHead(slot)) ? cat.look : cat.view);
+/** The cat as this part sees it. */
+export const turned = (cat: Cat, slot: Slot): Cat => (facing(cat, slot) === cat.view ? cat : { ...cat, view: facing(cat, slot), look: undefined });
 /** Parts that swing from a joint when dragged. */
-export const isLimb = (s: Slot) => s !== 'head' && s !== 'torso' && s !== 'mouth' && !s.startsWith('eye');
+export const isLimb = (s: Slot) => s !== 'head' && s !== 'torso' && s !== 'mouth' && s !== 'nose' && !s.startsWith('eye');
 
 // ---------- poses ----------
 export interface PosePart { x?: number; y?: number; rot?: number; sx?: number; sy?: number; bend?: number }
@@ -116,13 +120,14 @@ export function poseFrom(cat: Cat, name: string): Pose {
 
 // ---------- motions ----------
 interface Delta { x: number; y: number; rot: number; sx: number; sy: number; bend: number }
-export interface Frame { root: Delta; parts: Record<Slot, Delta>; shut: boolean; mouth: boolean; tears: number | null }
+export interface Frame { root: Delta; parts: Record<Slot, Delta>; shut: boolean; mouth: boolean; tears: number | null; look?: View }
 const zero = (): Delta => ({ x: 0, y: 0, rot: 0, sx: 1, sy: 1, bend: 0 });
 interface MotionSpec { name: string; /** cycles per second at speed 1 */ rate: number; /** needs a cat's body parts */ cat?: boolean; run: (p: number, a: number, f: Frame, info: { rot: (s: Slot) => number; secs: number }) => void }
 const wave = (p: number) => sin(p * 2 * PI);
 export const MOTIONS = {
   breathe: { name: 'Breathing', rate: 0.4, run: (p, a, f) => { const w = wave(p) * a; f.root.sy *= 1 + w * 0.008; f.parts.torso.sy *= 1 + w * 0.024; f.parts.torso.sx *= 1 + w * 0.012; f.parts.head.y -= w * 3; } },
   blink: { name: 'Blink', rate: 0.4, cat: true, run: (p, _a, f, { secs }) => { if (p > 0.5 && p < 0.5 + 0.15 / secs) f.shut = true; } },
+  look: { name: 'Turn head', rate: 0.3, cat: true, run: (p, _a, f) => { f.look = (['front', 'front-left', 'left', 'front-left', 'front', 'front-right', 'right', 'front-right'] as const)[Math.floor(p * 8) % 8]; } },
   bounce: { name: 'Tiny bounce', rate: 1.6, run: (p, a, f) => { const h = abs(sin(p * PI)); f.root.y -= h * 26 * a; const q = (1 - h) ** 3 * 0.07 * a; f.root.sy *= 1 - q; f.root.sx *= 1 + q; } },
   tilt: { name: 'Head tilt', rate: 0.35, run: (p, a, f) => { const w = wave(p); f.parts.head.rot += Math.sign(w) * abs(w) ** 0.6 * 13 * a; } },
   nod: { name: 'Nod', rate: 1.2, run: (p, a, f) => { const w = 0.5 - 0.5 * cos(p * 2 * PI); f.parts.head.y += w * 22 * a; f.parts.head.sy *= 1 - w * 0.05 * a; } },
@@ -221,7 +226,7 @@ export const CRUNCHES: Record<string, Partial<Crunch>> = {
   Pixels: { detail: 64, jpeg: 0, fry: 0.1, colors: 0.4, noise: 0, smooth: false },
 };
 export function makeProject(name: string, items: Item[], o: Partial<Project> = {}): Project {
-  return { id: uid(), name, w: 1080, h: 1080, bg: { type: 'color', a: '#ffffff', b: '#cfe3ff', angle: 90 }, shadow: { on: true, opacity: 0.28, size: 1, blur: 0.7 }, items, animated: false, duration: 3, loop: true, updated: Date.now(), ...o };
+  return { id: uid(), name, w: 1080, h: 1080, bg: { type: 'color', a: '#ffffff', b: '#cfe3ff', angle: 90 }, shadow: { on: true, opacity: 0.28, size: 1, blur: 0.7 }, items, animated: false, duration: 3, loop: true, updated: Date.now(), v: 2, ...o };
 }
 
 export interface Template { id: string; name: string; make: () => Project; custom?: boolean; /** a complete meme layout rather than one cat */ full?: boolean }
@@ -265,9 +270,10 @@ export function vary(p: Project, what: Twist, chars: string[], rnd = Math.random
   const c0 = cats[0]; q.name = `${base} (${what === 'cat' && c0 ? (catName(c0.char) ?? 'new cat') : what === 'expression' && c0 ? FACE_NAMES[c0.face].toLowerCase() : what === 'prop' ? 'new prop' : 'new background'})`;
   return q;
 }
-/** Projects saved before low-res became a layer and before the belly could move on its own. */
+/** Projects saved before low-res became a layer, the belly could move on its own, or (v 2) the nose was separate from the mouth. */
 export function upgrade(p: Project): Project {
   for (const c of p.items) if (c.type === 'cat' && !c.lean) { const t = c.parts.find((q) => q.slot === 'torso'); c.lean = xf(t && { x: t.x, y: t.y, rot: t.rot, sx: t.sx, sy: t.sy }); if (t) Object.assign(t, xf()); }
+  if ((p.v ?? 1) < 2) { p.v = 2; for (const c of p.items) if (c.type === 'cat') c.parts = c.parts.flatMap((q) => (q.slot === 'mouth' && !c.parts.some((o) => o.slot === 'nose') ? [q, { ...structuredClone(q), id: uid(), slot: 'nose' as const, paint: undefined }] : [q])); }
   const old = p as Project & { crunch?: Crunch & { on: boolean } }; if (old.crunch) { const { on, ...c } = old.crunch; if (on) p.items.push(makeLowRes(c)); delete old.crunch; }
   return p;
 }

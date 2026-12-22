@@ -83,7 +83,7 @@ export function swapCat(char: string) {
   const cat = activeCat(state.project, state.sel); touchRecent('cat:' + char);
   if (!cat) return insertCat(char);
   const views = viewsOf(char), view = views.includes(cat.view) ? cat.view : (views[0] ?? 'front'), faces = facesOf(char, view);
-  edit((p) => { const c = catIn(p, cat.id); recast(c, char); if (c.view !== view) turn(c, view); if (!faces.has(c.face)) c.face = 'blank'; }); set({ sel: { item: cat.id } });
+  edit((p) => { const c = catIn(p, cat.id); recast(c, char); if (c.view !== view) turn(c, view); if (c.look && !views.includes(c.look)) delete c.look; if (!faces.has(c.face)) c.face = 'blank'; }); set({ sel: { item: cat.id } });
 }
 /** How big a cat arrives: about half the canvas, leaving room for captions. */
 export const catSize = (p: Project) => (Math.min(p.w, p.h * 0.95) / 1080) * 0.8;
@@ -93,6 +93,7 @@ export function insertCat(char: string) {
 }
 /** Changes the camera angle but keeps the pose. */
 export function turn(c: Cat, view: Cat['view']) {
+  delete c.look;
   const real = isReal(c.char), from = restOrder(c.view, real), was = c.parts.map((q) => q.slot), untouched = from.every((s, i) => was[i] === s); c.view = view;
   if (untouched) { const o = restOrder(view, real); c.parts.sort((a, b) => o.indexOf(a.slot) - o.indexOf(b.slot)); }
 }

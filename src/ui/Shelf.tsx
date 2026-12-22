@@ -3,7 +3,7 @@ import type { Face } from '../art/cats.ts';
 import { PROPS, type PropSpec } from '../art/props.ts';
 import { activeCat, addPicture, addProp, catIn, catSize, edit, get, guard, heldBy, insertCat, open, say, set, swapCat, useArt, useEditor } from '../editor.ts';
 import { characters, facesOf, lib, picture, ranked, removeAsset, removeFrom, removePack, saveTo, toggleFav, touchRecent } from '../library.ts';
-import { type Cat, type Pose, type Project, type Twist, EYES, FACE_NAMES, POSES, TEMPLATES, applyPose, makeCat, makeProp, makeProject, poseFrom, propAt, uid, vary } from '../scene.ts';
+import { type Cat, type Pose, type Project, type Twist, EYES, FACE_NAMES, POSES, TEMPLATES, applyPose, facing, makeCat, makeProp, makeProject, poseFrom, propAt, uid, vary } from '../scene.ts';
 import { Icon, IconButton, pickFiles } from './bits.tsx';
 import { PartsShelf } from './Parts.tsx';
 import { BODY_CROP, CHEST_CROP, type Crop, HEAD_CROP, Thumb } from './Thumb.tsx';
@@ -30,9 +30,9 @@ export function Shelf({ onImport, open: showing, onClose }: { onImport: (o: { pa
   const [tab, setTab] = useState<Tab>('Cats'), [query, setQuery] = useState(''), q = useDeferredValue(query.trim().toLowerCase());
   const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), art = useArt(), cat = activeCat(project, sel), char = cat?.char ?? 'ginger';
   const match = (...t: (string | undefined)[]) => !q || t.some((s) => s?.toLowerCase().includes(q)), see = (t: Tab) => (q ? true : tab === t);
-  const look = JSON.stringify([char, cat?.view, cat?.face, cat?.eyes, cat?.body]); // thumbnails show your cat, so they refresh when it changes
+  const look = JSON.stringify([char, cat?.view, cat?.look, cat?.face, cat?.eyes, cat?.body]); // thumbnails show your cat, so they refresh when it changes
   const posed = (pose: Pose): Cat => { const c = makeCat(char, { view: cat?.view, body: cat?.body, eyes: cat?.eyes, face: cat?.face }); applyPose(c, pose); return c; };
-  const faces = cat ? facesOf(cat.char, cat.view) : new Set<string>();
+  const faces = cat ? facesOf(cat.char, facing(cat, 'head')) : new Set<string>();
 
   const cats = see('Cats') && (() => {
     const chars = ranked('cat:', characters()).filter((c) => match(c.name, c.note, 'cat')), saved = lib.presets.filter((p) => match(p.name));
@@ -43,7 +43,7 @@ export function Shelf({ onImport, open: showing, onClose }: { onImport: (o: { pa
         const ids = new Map(p.cat.parts.map((o) => [o.id, uid()])), c = structuredClone(p.cat), old = cat && project.items.length ? cat : undefined; c.id = uid(); c.parts.forEach((o) => (o.id = ids.get(o.id)!)); const k = catSize(project); Object.assign(c, old ? { x: old.x, y: old.y, sx: old.sx, sy: old.sy } : { x: project.w / 2, y: project.h / 2 + 150 * k, sx: k, sy: (k * c.sy) / c.sx });
         edit((s) => { if (old) s.items = s.items.filter((i) => i.id !== old.id && !(i.type === 'prop' && i.attach?.cat === old.id)); s.items.push(c, ...p.extras.map((e) => ({ ...structuredClone(e), id: uid(), ...(e.type === 'prop' && e.attach ? { attach: { cat: c.id, part: ids.get(e.attach.part)! } } : {}) }))); }); set({ sel: { item: c.id } });
       }} actions={<Trash name={p.name} onClick={() => guard(removeFrom('preset', p.id))} />} />)}</Group>}
-      {!q && <div className="shelf-actions"><button type="button" onClick={() => onImport({})}>Import your own cat art</button><button type="button" disabled={!cat} onClick={() => { if (!cat) return; const name = prompt('Name this character', characters().find((c) => c.id === cat.char)?.name + ' remix'); if (name?.trim()) guard(saveTo('preset', { id: uid(), name: name.trim(), cat: structuredClone(cat), extras: structuredClone(heldBy(project, cat)) }).then(() => say(`Saved ${name.trim()}`))); }}>Save this cat as a character</button></div>}
+      {!q && <div className="shelf-actions"><button type="button" onClick={() => onImport({})}>Import your own cat art</button><button type="button" disabled={!cat} onClick={() => { if (!cat) return; const name = prompt('Name this character', characters().find((c) => c.id === cat.char)?.name + ' remix'); if (name?.trim()) guard(saveTo('preset', { id: uid(), name: name.trim(), v: 2, cat: structuredClone(cat), extras: structuredClone(heldBy(project, cat)) }).then(() => say(`Saved ${name.trim()}`))); }}>Save this cat as a character</button></div>}
     </>;
   })();
 
@@ -55,7 +55,7 @@ export function Shelf({ onImport, open: showing, onClose }: { onImport: (o: { pa
 
   const expr = see('Faces') && (() => {
     const all = ranked('face:', (Object.keys(FACE_NAMES) as Face[]).map((id) => ({ id, name: FACE_NAMES[id] }))).filter((f) => match(f.name, 'expression face'));
-    return <>{cat?.view === 'rear' && !q ? <p className="note">This cat is facing away. Turn it around in the panel on the right to change its expression.</p> : !!all.length && <Group title={q ? 'Expressions' : undefined}>{all.map((f) => <Card key={f.id} id={'face:' + f.id} name={f.name} on={cat?.face === f.id} off={cat && !faces.has(f.id) ? 'No artwork yet' : undefined} crop={HEAD_CROP} stamp={f.id + JSON.stringify([char, cat?.view, cat?.eyes]) + (lib.packs.has(char) ? art : '')} make={() => [makeCat(char, { view: cat?.view, face: f.id, eyes: cat?.eyes ?? EYES })]} onPick={() => { if (!cat) return say('Add a cat first'); touchRecent('face:' + f.id); edit((s) => { catIn(s, cat.id).face = f.id; }); }} />)}</Group>}
+    return <>{cat && facing(cat, 'head') === 'rear' && !q ? <p className="note">This cat is facing away. Turn it around in the panel on the right to change its expression.</p> : !!all.length && <Group title={q ? 'Expressions' : undefined}>{all.map((f) => <Card key={f.id} id={'face:' + f.id} name={f.name} on={cat?.face === f.id} off={cat && !faces.has(f.id) ? 'No artwork yet' : undefined} crop={HEAD_CROP} stamp={f.id + JSON.stringify([char, cat?.view, cat?.eyes]) + (lib.packs.has(char) ? art : '')} make={() => [makeCat(char, { view: cat?.view, face: f.id, eyes: cat?.eyes ?? EYES })]} onPick={() => { if (!cat) return say('Add a cat first'); touchRecent('face:' + f.id); edit((s) => { catIn(s, cat.id).face = f.id; }); }} />)}</Group>}
       {!q && <div className="shelf-actions"><button type="button" onClick={() => onImport({ pack: lib.packs.has(char) ? char : undefined, head: true })}>Import another head</button></div>}</>;
   })();
 
@@ -83,7 +83,7 @@ export function Shelf({ onImport, open: showing, onClose }: { onImport: (o: { pa
     <aside className="shelf" aria-label="Library" hidden={!showing}>
       <div className="search"><Icon name="search" /><input type="search" placeholder="Search everything" aria-label="Search the library" value={query} onChange={(e) => setQuery(e.target.value)} /><IconButton icon="close" label="Close library" onClick={onClose} /></div>
       {!q && <div className="tabs" role="tablist" aria-label="Library">{TABS.map((t) => <button key={t} type="button" role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}</button>)}</div>}
-      <div className="shelf-scroll" role="tabpanel">{cats}{see('Parts') && <PartsShelf query={q} />}{poses}{expr}{props}{scenes}</div>
+      <div className="shelf-scroll" role="tabpanel">{cats}{see('Parts') && <PartsShelf query={q} onImport={onImport} />}{poses}{expr}{props}{scenes}</div>
     </aside>
   );
 }

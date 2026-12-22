@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { edit, endEdit, get, itemOf, partOf, set, shown, target, useArt, useEditor } from '../editor.ts';
 import { facesOf } from '../library.ts';
 import { paintKey } from '../render.ts';
-import { type Item, type MotionId, type Motion, MOTIONS, SLOT_NAMES, motionSpec, setKey, snapshot } from '../scene.ts';
+import { type Item, type MotionId, type Motion, MOTIONS, SLOT_NAMES, facing, motionSpec, setKey, snapshot } from '../scene.ts';
 import { IconButton, Slider } from './bits.tsx';
 import { labelOf } from './Inspector.tsx';
 
@@ -10,8 +10,8 @@ import { labelOf } from './Inspector.tsx';
 function blocked(i: Item, id: MotionId): string | undefined {
   if (i.type !== 'cat') return motionSpec(id).cat ? 'Needs a cat with body parts' : undefined;
   if (id !== 'blink' && id !== 'meow') return undefined; const head = i.parts.find((q) => q.slot === 'head');
-  if (i.view === 'rear') return 'The face is turned away'; if (head?.paint?.[paintKey(i, head)]) return 'This face has been retouched, so its eyes and mouth are fixed';
-  return facesOf(i.char, i.view).has(id) ? undefined : `Import a “${id === 'blink' ? 'eyes closed' : 'mouth open'}” head to use this`;
+  if (facing(i, 'head') === 'rear') return 'The face is turned away'; if (head?.paint?.[paintKey(i, head)]) return 'This face has been retouched, so its eyes and mouth are fixed';
+  return facesOf(i.char, facing(i, 'head')).has(id) ? undefined : `Import a “${id === 'blink' ? 'eyes closed' : 'mouth open'}” head to use this`;
 }
 
 export function MotionBar() {

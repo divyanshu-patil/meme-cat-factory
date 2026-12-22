@@ -65,6 +65,22 @@ function hinge(name: string, view: string, b: Blob, px: [number, number][]): { x
   return { x: name === 'mouth' ? b.cx : mid, y: name === 'mouth' ? b.cy : (b.y0 + b.y1) / 2, turn: 0 };
 }
 
+/** Lifts the nose out of a muzzle as its own picture and grows fur over the gap, so either can move without the other. */
+function liftNose({ w, h, d }: Img, px: number, py: number, view: string): Img {
+  const side = view === 'left' ? -1 : view === 'right' ? 1 : 0, mid = px + (side ? side * 21 : view === 'front-left' ? -12 : view === 'front-right' ? 14 : 0), n = w * h, light = (k: number) => d[k * 4] * 0.3 + d[k * 4 + 1] * 0.59 + d[k * 4 + 2] * 0.11, sat = (k: number) => max(d[k * 4], d[k * 4 + 1], d[k * 4 + 2]) - min(d[k * 4], d[k * 4 + 1], d[k * 4 + 2]);
+  const near = (k: number) => abs((k % w) - mid) < (side ? 17 : 25) && floor(k / w) > py - 31 && floor(k / w) < py + 5 && d[k * 4 + 3] > 150, odd = (k: number) => 255 - light(k) + sat(k) * 0.55; // noses are darker and stronger in colour than the fur
+  const vals: number[] = []; for (let k = 0; k < n; k++) if (near(k)) vals.push(odd(k)); vals.sort((a, b) => a - b);
+  let cut = 0, best = -1; const sum = vals.reduce((a, v) => a + v, 0); let low = 0; vals.forEach((v, i) => { low += v; const a = i + 1, b = vals.length - a; if (!b) return; const gap = low / a - (sum - low) / b, score = a * b * gap * gap; if (score > best) { best = score; cut = v; } });
+  const ring = (m: Uint8Array, r: number, grow: boolean) => { let a = m; for (let i = 0; i < r; i++) { const b = a.slice(); for (let k = 0; k < n; k++) if (!!a[k] !== grow) { const x = k % w; for (const q of [x ? k - 1 : -1, x < w - 1 ? k + 1 : -1, k - w, k + w]) if (q >= 0 && q < n && !!a[q] === grow) { b[k] = grow ? 1 : 0; break; } } a = b; } return a; };
+  let m: Uint8Array = Uint8Array.from({ length: n }, (_, k) => (near(k) && odd(k) > cut ? 1 : 0)); m = ring(ring(m, 2, false), 2, true); // drops whiskers and the line down to the lip
+  const t = blobs({ w, h, d }, (k) => !!m[k]), it = t.list.sort((a, b) => b.n / (1 + abs(b.cx - mid) * 0.1) - a.n / (1 + abs(a.cx - mid) * 0.1))[0]; m = Uint8Array.from(t.label, (v) => (v === it.id ? 1 : 0)); m = ring(ring(ring(m, 3, true), 3, false), 1, true); // closes the nostrils and takes the dark rim
+  const soft = Float32Array.from(m), nose: Img = { w, h, d: d.slice() }; for (let i = 0; i < 2; i++) { const a = soft.slice(); for (let k = w; k < n - w; k++) soft[k] = (a[k] * 2 + a[k - 1] + a[k + 1] + a[k - w] + a[k + w]) / 6; } for (let k = 0; k < n; k++) nose.d[k * 4 + 3] = round(d[k * 4 + 3] * soft[k]);
+  const hole = ring(m, 3, true), c = Float32Array.from(d), src = d.slice(), wide = it.x1 - it.x0 + 8; // colour seeps in from the fur around it, then gets the grain of the cheek beside it
+  for (let i = 0; i < 260; i++) for (let k = i % 2 ? 0 : n - 1; i % 2 ? k < n : k >= 0; k += i % 2 ? 1 : -1) if (hole[k]) for (let j = 0; j < 3; j++) { let v = 0, z = 0; for (const q of [k - 1, k + 1, k - w, k + w]) if (q >= 0 && q < n && d[q * 4 + 3] > 40) { v += c[q * 4 + j]; z++; } if (z) c[k * 4 + j] = v / z; }
+  for (let k = 0; k < n; k++) if (hole[k]) { const x = k % w, y = floor(k / w), q = (min(h - 3, y + 11) * w) + max(2, min(w - 3, x + (side ? -side : x < mid ? -1 : 1) * round(wide * 0.62))); for (let j = 0; j < 3; j++) { let v = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) v += src[(q + b * w + a) * 4 + j]; d[k * 4 + j] = max(0, min(255, c[k * 4 + j] + (src[q * 4 + 3] > 200 ? (src[q * 4 + j] - v / 25) * 0.9 : 0))); } }
+  return nose;
+}
+
 const only = process.argv.slice(2); let nextId = 1e5;
 for (const cat of readdirSync(ROOT).filter((f) => !f.includes('.') && (!only.length || only.includes(f)))) {
   const index: Record<string, Record<string, { w: number; h: number; px: number; py: number; turn: number; sx: number; sy: number; box: number[] }>> = {}; for (const v of VIEWS) { rmSync(new URL(`${cat}/${v}/`, ROOT), { recursive: true, force: true }); mkdirSync(new URL(`${cat}/${v}/`, ROOT), { recursive: true }); index[v] = {}; }
@@ -95,6 +111,11 @@ for (const cat of readdirSync(ROOT).filter((f) => !f.includes('.') && (!only.len
       const { view, name } = owner.get(id)!, x0 = max(0, q.x0 - 2), y0 = max(0, q.y0 - 2), W = min(w, q.x1 + 3) - x0, H = min(h, q.y1 + 3) - y0, out: Img = { w: W, h: H, d: new Uint8Array(W * H * 4) };
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const k = (y + y0) * w + x + x0; if (own[k] === id) out.d.set(d.subarray(k * 4, k * 4 + 4), (y * W + x) * 4); }
       const xs = q.solid.map((p) => p[0]), ys = q.solid.map((p) => p[1]), b: Blob = { id, n: q.solid.length, x0: xs.reduce((a, v) => min(a, v)), x1: xs.reduce((a, v) => max(a, v)), y0: ys.reduce((a, v) => min(a, v)), y1: ys.reduce((a, v) => max(a, v)), cx: xs.reduce((a, v) => a + v, 0) / xs.length, cy: ys.reduce((a, v) => a + v, 0) / ys.length, dark: 0 }, j = hinge(name, view, b, q.solid), r1 = (v: number) => round(v * 10) / 10;
+      if (name === 'mouth') { // the nose is drawn on the muzzle, but it is a layer of its own here
+        const nose = liftNose(out, j.x - x0, j.y - y0, view); let [a, b0, c, e] = [W, H, 0, 0]; for (let k = 0; k < W * H; k++) if (nose.d[k * 4 + 3] > 12) { a = min(a, k % W); c = max(c, k % W); b0 = min(b0, floor(k / W)); e = max(e, floor(k / W)); }
+        const nx = max(0, a - 2), ny = max(0, b0 - 2), nw = min(W, c + 3) - nx, nh = min(H, e + 3) - ny, small: Img = { w: nw, h: nh, d: new Uint8Array(nw * nh * 4) }; for (let y = 0; y < nh; y++) small.d.set(nose.d.subarray(((y + ny) * W + nx) * 4, ((y + ny) * W + nx + nw) * 4), y * nw * 4);
+        writePng(new URL(`${cat}/${view}/nose.png`, ROOT), small); index[view].nose = { w: nw, h: nh, px: r1((a + c) / 2 - nx), py: r1((b0 + e) / 2 - ny), turn: 0, sx: r1((a + c) / 2 + x0), sy: r1((b0 + e) / 2 + y0), box: [a - nx, b0 - ny, c - nx + 1, e - ny + 1] };
+      }
       writePng(new URL(`${cat}/${view}/${name}.png`, ROOT), out); index[view][name] = { w: W, h: H, px: r1(j.x - x0), py: r1(j.y - y0), turn: r1(j.turn), sx: r1(j.x), sy: r1(j.y), box: [b.x0 - x0, b.y0 - y0, b.x1 - x0 + 1, b.y1 - y0 + 1] };
     }
   }

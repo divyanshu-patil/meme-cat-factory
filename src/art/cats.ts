@@ -4,7 +4,7 @@ const { hypot, min, max, abs, sin, cos, sqrt, PI } = Math;
 
 export const SLOTS = ['head', 'torso', 'armL', 'armR', 'footL', 'footR', 'tail'] as const;
 /** Separate layers riding on the head of a photoreal cat. The sculpted cats have these built into the head. */
-export const HEAD_SLOTS = ['earL', 'earR', 'eyeL', 'eyeR', 'mouth'] as const;
+export const HEAD_SLOTS = ['earL', 'earR', 'eyeL', 'eyeR', 'mouth', 'nose'] as const;
 export type BodySlot = (typeof SLOTS)[number];
 export type Slot = BodySlot | (typeof HEAD_SLOTS)[number];
 export const onHead = (s: Slot) => (HEAD_SLOTS as readonly Slot[]).includes(s);

@@ -5,9 +5,9 @@ import { isReal } from '../art/real.ts';
 import { activeCat, addFx, arrange, canReorder, catIn, duplicate, edit, endEdit, flag, get, guard, holderOf, isLow, itemOf, lowLayer, move, partOf, remove, reorder, set, setLow, setReach, shown, target, turn, useArt, useEditor } from '../editor.ts';
 import { addAsset, facesOf, lib, viewsOf } from '../library.ts';
 import { type Sel, paintKey, propPaintKey } from '../render.ts';
-import { type Caption, type Cat, type Item, type LowRes, type Part, type Project, type Figure, type Prop, BODY, CRUNCHES, EYES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, isLimb, xf } from '../scene.ts';
+import { type Caption, type Cat, type Item, type LowRes, type Part, type Project, type Figure, type Prop, BODY, CRUNCHES, EYES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, facing, isLimb, xf } from '../scene.ts';
 import { Choice, Color, Icon, IconButton, Section, Slider, Splitter, Toggle, degrees, pickFiles, pixels } from './bits.tsx';
-import { PartArt } from './Parts.tsx';
+import { HeadAngles, PartArt, importPart } from './Parts.tsx';
 import { attachTo, nameOfProp } from './Stage.tsx';
 import type { RetouchTool } from './Retouch.tsx';
 
@@ -40,7 +40,7 @@ function Place({ sel, scale = [0.1, 3], spin = true }: { sel: Sel; scale?: [numb
 }
 
 function CatPanel({ cat, sel, onImport, onSaveHint }: { cat: Cat; sel: Sel; onImport: (o: { pack?: string; head?: boolean }) => void; onSaveHint: ReactNode }) {
-  const up = (what: string, f: (c: Cat) => void) => edit((p) => f(catIn(p, cat.id)), what + cat.id), b = cat.body, views = viewsOf(cat.char), faces = facesOf(cat.char, cat.view), drawn = faces.has('blink');
+  const up = (what: string, f: (c: Cat) => void) => edit((p) => f(catIn(p, cat.id)), what + cat.id), b = cat.body, views = viewsOf(cat.char), faces = facesOf(cat.char, facing(cat, 'head')), drawn = faces.has('blink');
   const body = (k: keyof Cat['body'], label: string, min: number, max: number) => <Slider label={label} value={b[k]} min={min} max={max} neutral={1} onChange={(v) => up('b' + k, (c) => { c.body[k] = v; })} onDone={endEdit} />;
   const eyes = (k: keyof Cat['eyes'], label: string, min: number, max: number, neutral: number) => <Slider label={label} value={cat.eyes[k]} min={min} max={max} neutral={neutral} onChange={(v) => up('e' + k, (c) => { c.eyes[k] = v; })} onDone={endEdit} />;
   return <>
@@ -48,13 +48,14 @@ function CatPanel({ cat, sel, onImport, onSaveHint }: { cat: Cat; sel: Sel; onIm
       <div className="views">{(Object.keys(VIEWS) as View[]).map((v) => <button key={v} type="button" aria-pressed={v === cat.view} disabled={!views.includes(v)} title={views.includes(v) ? VIEW_NAMES[v] : `${VIEW_NAMES[v]}: no artwork for this angle yet`} onClick={() => up('view', (c) => { turn(c, v); if (v !== 'rear' && !facesOf(c.char, v).has(c.face)) c.face = 'blank'; })}><Facing view={v} /><span>{VIEW_NAMES[v]}</span></button>)}</div>
       {views.length < 6 && <button type="button" className="link" onClick={() => onImport({ pack: cat.char })}>Add artwork for a missing angle</button>}
     </Section>
+    <Section title="Head angle"><HeadAngles cat={cat} /></Section>
     <Section title="Body" side={<button type="button" className="link" onClick={() => up('body', (c) => { c.body = { ...BODY }; })}>Reset</button>}>
       <Place sel={sel} scale={[0.2, 2.5]} />
       {body('head', 'Head size', 0.4, 2)}{body('bellyW', 'Belly width', 0.6, 2.2)}{body('bellyH', 'Belly height', 0.6, 1.7)}{body('paws', 'Paw size', 0.5, 2.2)}{body('tail', 'Tail size', 0.3, 2)}
       <TailCurve cat={cat} />
       <button type="button" onClick={() => edit((p) => { const c = catIn(p, cat.id); for (const q of c.parts) if (!q.locked) Object.assign(q, { x: 0, y: 0, rot: 0, sx: 1, sy: 1, bend: 0, flip: false }); c.lean = xf(); delete c.pose; })}>Reset pose</button>
     </Section>
-    {drawn && cat.view !== 'rear' && <Section title="Eyes" side={<button type="button" className="link" onClick={() => up('eyes', (c) => { c.eyes = { ...EYES }; })}>Reset</button>}>
+    {drawn && facing(cat, 'head') !== 'rear' && <Section title="Eyes" side={<button type="button" className="link" onClick={() => up('eyes', (c) => { c.eyes = { ...EYES }; })}>Reset</button>}>
       {eyes('size', 'Eye size', 0.5, 1.6, 1)}{eyes('pupil', 'Pupil size', 0.2, 1.3, 1)}{eyes('gazeX', 'Look left or right', -1, 1, 0)}{eyes('gazeY', 'Look up or down', -1, 1, 0)}{eyes('cross', 'Cross-eyed', -1, 1, 0)}
     </Section>}
     {onSaveHint}
@@ -71,6 +72,7 @@ const abs = Math.abs;
 function PartPanel({ cat, part, sel, onImport }: { cat: Cat; part: Part; sel: Sel; onImport: (o: { pack?: string; head?: boolean }) => void }) {
   const o = shown(useEditor((s) => s.project), sel)!, up = (f: (q: Part) => void, what = '') => edit((p) => f(catIn(p, cat.id).parts.find((q) => q.id === part.id)!), what && what + part.id), key = paintKey(cat, part), swap = isReal(cat.char);
   return <>
+    {part.slot === 'head' && <Section title="Head angle"><HeadAngles cat={cat} /></Section>}
     {swap && <Section title={`Swap ${SLOT_NAMES[part.slot].toLowerCase()}`}><PartArt cat={cat} slot={part.slot} /></Section>}
     <Section title={SLOT_NAMES[part.slot]} side={<button type="button" className="link" onClick={() => set({ sel: { item: cat.id } })}>Whole cat</button>}>
       <Place sel={sel} scale={[0.2, 2.5]} />
@@ -79,6 +81,7 @@ function PartPanel({ cat, part, sel, onImport }: { cat: Cat; part: Part; sel: Se
       {isLimb(part.slot) && !part.slot.startsWith('foot') && <Slider label="Curve" value={part.bend} min={-200} max={200} step={1} neutral={0} show={degrees} onChange={(v) => up((q) => { q.bend = v; }, 'bend')} onDone={endEdit} />}
       <div className="row"><button type="button" onClick={() => nudge(sel, { x: 0, y: 0 }, '')}>Snap to joint</button><button type="button" onClick={() => up((q) => Object.assign(q, { x: 0, y: 0, rot: 0, sx: 1, sy: 1, bend: 0, flip: false, keys: undefined }))}>Reset part</button></div>
       {part.paint?.[key] && <button type="button" onClick={() => up((q) => { delete q.paint![key]; })}>Undo retouching on this part</button>}
+      <button type="button" onClick={() => guard(importPart(cat, part))}>Use my own picture</button>
       {part.slot === 'head' && <button type="button" onClick={() => onImport({ pack: lib.packs.has(cat.char) ? cat.char : undefined, head: true })}>Import another head</button>}
     </Section>
   </>;

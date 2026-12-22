@@ -10,7 +10,7 @@ export type HeadArt = Face | 'blink' | 'meow';
 export interface PackPart { id: string; slot: Slot; view: View; face?: HeadArt; asset: string; px: number; py: number; ax: number; ay: number; size: number; sheet: string; rect: [number, number, number, number]; label?: number; turn?: number }
 export interface Sheet { asset: string; gap: number; /** colour tolerance when a plain background was removed */ knock?: number }
 export interface Pack { id: string; name: string; base?: string; sheets: Sheet[]; parts: PackPart[] }
-export interface Preset { id: string; name: string; cat: Cat; extras: Project['items'] }
+export interface Preset { id: string; name: string; cat: Cat; extras: Project['items']; v?: number }
 export interface SavedTemplate { id: string; name: string; project: Project }
 export interface Prefs { favs: string[]; recent: string[] }
 
@@ -36,7 +36,7 @@ export const artChanged = () => { if (queued) return; queued = true; requestAnim
 export async function openLibrary() {
   const [assets, packs, poses, presets, templates, prefs, projects] = await Promise.all([all<Asset>('asset'), all<Pack>('pack'), all<Pose>('pose'), all<Preset>('preset'), all<SavedTemplate>('template'), run('readonly', (s) => s.get('prefs')) as Promise<Prefs | undefined>, all<Project>('project')]);
   Object.assign(lib, { poses, presets, templates }); if (prefs) lib.prefs = prefs;
-  for (const p of packs) { lib.packs.set(p.id, p); if (p.base) BASES.set(p.id, p.base); } for (const t of templates) upgrade(t.project); for (const t of presets) upgrade({ items: [t.cat] } as unknown as Project);
+  for (const p of packs) { lib.packs.set(p.id, p); if (p.base) BASES.set(p.id, p.base); } for (const t of templates) upgrade(t.project); for (const t of presets) upgrade({ v: t.v, items: [t.cat] } as unknown as Project);
   const used = JSON.stringify([projects, presets, templates]); // retouch leftovers that nothing points at any more
   for (const a of assets) if (a.kind === 'paint' && !used.includes(a.id)) void del('asset:' + a.id); else lib.assets.set(a.id, a);
   void navigator.storage?.persist?.();

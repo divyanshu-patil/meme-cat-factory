@@ -6,8 +6,8 @@ import type { Ctx } from './art/sdf.ts';
 import type { Job } from './art/jobs.ts';
 import { UP, baseOf, isReal, realPart } from './art/real.ts';
 import { crunch, soften } from './pixels.ts';
-import { type Fit, artChanged, facesOf, findPart, known, lib, picture, picturesLoading, tight } from './library.ts';
-import { type Caption, type Cat, type Figure, type Frame, GROUND, type Item, type LowRes, type Mat, type Part, type Project, type Prop, at, frameAt, inv, isLimb, joint, mat, mul, rest, restRot, tween } from './scene.ts';
+import { type Fit, artChanged, facesOf, findPart, known, lib, picture, picturesLoading, tight, viewsOf } from './library.ts';
+import { type Caption, type Cat, type Figure, type Frame, GROUND, type Item, type LowRes, type Mat, type Part, type Project, type Prop, at, frameAt, inv, isLimb, joint, mat, mul, facing, rest, restOrder, restRot, turned, tween } from './scene.ts';
 const { PI, abs, max, min, round } = Math;
 
 export type Box = [x0: number, y0: number, x1: number, y1: number];
@@ -54,12 +54,12 @@ function tinted(id: string, c: OffscreenCanvas, color: string) {
 }
 
 /** Retouching belongs to one character, angle and expression, so switching away and back keeps it. */
-export const paintKey = (cat: Cat, q: Part) => `${q.from ?? cat.char}|${cat.view}` + (q.slot === 'head' || onHead(q.slot) ? `|${cat.face}` : '');
-export const propPaintKey = (p: Prop, cat?: Cat, slot?: Slot) => (propById[p.asset]?.fit && cat && slot ? `${cat.char}|${cat.view}|${slot}` : 'all');
+export const paintKey = (cat: Cat, q: Part) => `${q.from ?? cat.char}|${facing(cat, q.slot)}` + (q.slot === 'head' || onHead(q.slot) ? `|${cat.face}` : '');
+export const propPaintKey = (p: Prop, cat?: Cat, slot?: Slot) => (propById[p.asset]?.fit && cat && slot ? `${cat.char}|${facing(cat, slot)}|${slot}` : 'all');
 /** The picture for one body part, before any retouching when raw is set. */
 export function partSprite(cat: Cat, part: Part, res: number, shut = false, mouth = false, raw = false): (Sprite & { mirror?: boolean }) | undefined {
   const pt = !raw && part.paint?.[paintKey(cat, part)]; if (pt) return fromAsset(pt.asset, pt.px, pt.py, pt.res);
-  const { slot } = part, { view } = cat, faces = slot === 'head' && (shut || mouth) ? facesOf(cat.char, view) : null;
+  cat = turned(cat, part.slot); const { slot } = part, { view } = cat, faces = slot === 'head' && (shut || mouth) ? facesOf(cat.char, view) : null;
   const want = shut && faces?.has('blink') ? 'blink' : mouth && faces?.has('meow') ? 'meow' : cat.face, f = findPart(cat.char, slot, view, want, part.from); if (!f) return undefined;
   if ('part' in f) { const p = f.part; if (p.cut && view !== 'rear' && (slot === 'head' || slot === 'mouth' || slot.startsWith('eye'))) return featured(p, slot, cat, shut, mouth); const s = fromAsset(p.asset, p.px, p.py, 1 / p.size); return s && { ...s, mirror: f.mirror }; }
   const base = baked({ kind: 'part', cat: f.cat, slot, view: slot === 'tail' ? 'front' : view, res }); if (!base || slot !== 'head' || view === 'rear') return base;
@@ -90,7 +90,7 @@ export function propSprite(p: Prop, res: number, cat?: Cat, slot?: Slot, raw = f
   const color = p.color ?? spec?.color ?? '#ffffff';
   if (!spec) { const c = picture(p.asset); if (!c) { if (known(p.asset)) misses++; return undefined; } const s = fromAsset(p.asset, c.width / 2, c.height / 2, 1)!; return p.color ? { ...s, img: tinted(p.asset, c, p.color) } : s; }
   if (!spec.fit) return baked({ kind: 'object', prop: p.asset, color, res });
-  const body = cat && catById[baseOf(cat.char)] ? baseOf(cat.char) : 'mochi';
+  if (cat) cat = turned(cat, slot ?? spec.on ?? 'torso'); const body = cat && catById[baseOf(cat.char)] ? baseOf(cat.char) : 'mochi';
   return baked({ kind: 'wear', prop: p.asset, cat: body, slot: slot ?? spec.on!, view: cat?.view ?? 'front', color, res });
 }
 
@@ -189,22 +189,22 @@ const sway = (o: Item, base: Mat, d: Frame['root'], ground: number): Mat => (d.x
 export interface Moment { t: number; res: number; still?: boolean }
 export const bodyLift = (c: Cat) => -(joint('footL', 'front')[1] * (c.body.bellyH - 1));
 
-function catNodes(p: Project, cat: Cat, { t, res, still }: Moment): { nodes: Node[]; root: Mat; spine: Mat; headM: Mat } {
-  const tw = (o: Item | Part) => (still ? o : tween(o, t, p.duration, p.loop)), frame = frameAt(still ? [] : cat.motions, t, p.duration, (s) => { const q = cat.parts.find((o) => o.slot === s); return q ? q.rot + restRot(cat, q) : 0; }), real = isReal(cat.char);
+function catNodes(p: Project, cat0: Cat, { t, res, still }: Moment): { nodes: Node[]; root: Mat; spine: Mat; headM: Mat } {
+  const tw = (o: Item | Part) => (still ? o : tween(o, t, p.duration, p.loop)), frame = frameAt(still ? [] : cat0.motions, t, p.duration, (s) => { const q = cat0.parts.find((o) => o.slot === s); return q ? q.rot + restRot(cat0, q) : 0; }), want = frame.look ?? cat0.look, cat: Cat = { ...cat0, look: want && viewsOf(cat0.char).includes(want) ? want : undefined }, hc = turned(cat, 'head'), real = isReal(cat.char);
   const root = mul(sway(cat, mat(tw(cat)), frame.root, GROUND), mat({ y: bodyLift(cat) })), tt = cat.lean, td = frame.parts.torso;
   const spine = mul(root, mat({ x: tt.x + td.x, y: tt.y + td.y, rot: tt.rot + td.rot })), wide = 1 + (cat.body.bellyW - 1) * 0.72, sx = wide * tt.sx * td.sx, sy = cat.body.bellyH * tt.sy * td.sy;
   const mats = new Map<string, { m: Mat; bend: number; dir: number; sprite?: Sprite }>(), nodes: Node[] = [], worn = p.items.filter((i): i is Prop => i.type === 'prop' && i.attach?.cat === cat.id && !i.hidden);
   let headM: Mat = spine; const headFirst = [...cat.parts].sort((a, b) => +onHead(a.slot) - +onHead(b.slot)); // ears, eyes and muzzle ride on the head, so it goes first
-  if (real) { const h = realPart(baseOf(cat.char), 'head', cat.view)!; headM = mul(spine, mat({ x: h.ax, y: h.ay, sx: cat.body.head, sy: cat.body.head })); } let gotHead = false;
+  if (real) { const h = realPart(baseOf(cat.char), 'head', hc.view)!; headM = mul(spine, mat({ x: h.ax, y: h.ay, sx: cat.body.head, sy: cat.body.head })); } let gotHead = false;
   for (const q of headFirst) {
-    const o = tw(q), d = frame.parts[q.slot], r = rest(q.slot, cat.view), f = findPart(cat.char, q.slot, cat.view, cat.face, q.from), lean = f && 'part' in f ? (f.part.lean ?? 0) : r.rot;
+    const o = tw(q), d = frame.parts[q.slot], r = rest(q.slot, cat.view), view = facing(cat, q.slot), f = findPart(cat.char, q.slot, view, cat.face, q.from), lean = f && 'part' in f ? (f.part.lean ?? 0) : r.rot;
     const [jx, jy] = f && 'part' in f ? [f.mirror ? -f.part.ax : f.part.ax, f.part.ay] : joint(q.slot, cat.view), b = cat.body, big = q.slot.startsWith('eye') ? cat.eyes.size * (specOf(cat.face).big ?? 1) : 1, k = onHead(q.slot) ? [big, big] : q.slot === 'head' ? [b.head, b.head] : q.slot === 'tail' ? [b.tail, b.tail] : q.slot === 'torso' ? [b.bellyW, b.bellyH] : q.slot.startsWith('arm') ? [b.paws, 1 + (b.paws - 1) * 0.5] : [b.paws, b.paws];
-    const m = onHead(q.slot) ? mul(headM, mat({ x: jx + o.x + d.x, y: jy + o.y + d.y, rot: o.rot + d.rot + (cat.view === 'rear' ? 0 : q.slot.startsWith('ear') ? earTurn(cat.face, q.slot, cat.view === 'left' || cat.view === 'right') : 0), sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip })) : q.slot === 'torso' ? mul(spine, mat({ x: o.x, y: (real ? jy : 0) + o.y, rot: o.rot, sx: k[0] * tt.sx * o.sx * d.sx, sy: k[1] * tt.sy * o.sy * d.sy, flip: o.flip })) : mul(spine, mat({ x: jx * sx + o.x + d.x, y: jy * sy + o.y + d.y, rot: o.rot + d.rot + lean, sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip }));
+    const m = onHead(q.slot) ? mul(headM, mat({ x: jx + o.x + d.x, y: jy + o.y + d.y, rot: o.rot + d.rot + (view === 'rear' ? 0 : q.slot.startsWith('ear') ? earTurn(cat.face, q.slot, view === 'left' || view === 'right') : 0), sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip })) : q.slot === 'torso' ? mul(spine, mat({ x: o.x, y: (real ? jy : 0) + o.y, rot: o.rot, sx: k[0] * tt.sx * o.sx * d.sx, sy: k[1] * tt.sy * o.sy * d.sy, flip: o.flip })) : mul(spine, mat({ x: jx * sx + o.x + d.x, y: jy * sy + o.y + d.y, rot: o.rot + d.rot + lean, sx: k[0] * o.sx * d.sx, sy: k[1] * o.sy * d.sy, flip: o.flip }));
     if (q.slot === 'head' && !gotHead) { headM = m; gotHead = true; }
     mats.set(q.id, { m, bend: isLimb(q.slot) || q.bend ? q.bend + d.bend + (f && 'part' in f ? 0 : r.bend) : 0, dir: q.slot === 'tail' || q.slot === 'head' || q.slot.startsWith('ear') ? -1 : 1, sprite: q.hidden ? undefined : partSprite(cat, q, res, frame.shut, frame.mouth) });
   }
   const propNode = (w: Prop, base: Mat, slot?: Slot, bendInfo?: { bend: number; dir: number; sprite?: Sprite }): Node => {
-    const spec = propById[w.asset], o = tw(w), s = propSprite(w, res, cat, slot); let m = mul(spec?.fit && real && slot ? mul(base, tailor(cat, slot, spec)) : base, mat(o));
+    const spec = propById[w.asset], o = tw(w), s = propSprite(w, res, cat, slot); let m = mul(spec?.fit && real && slot ? mul(base, tailor(turned(cat, slot), slot, spec)) : base, mat(o));
     if (bendInfo?.sprite && !spec?.fit) m = mul(mul(base, bent(bendInfo.bend, bendInfo.dir, bendInfo.sprite, w.y)), mat(o));
     return { item: w, slot, m, sprite: s, box: s?.box ?? NOBOX, draw: (c) => { if (!s) return; c.save(); c.transform(...m); put(c, s, spec?.fit ? (bendInfo?.bend ?? 0) : 0, bendInfo?.dir); if (spec?.label && w.text) label(c, w.text, spec.label); c.restore(); } };
   };
@@ -216,15 +216,16 @@ function catNodes(p: Project, cat: Cat, { t, res, still }: Moment): { nodes: Nod
   };
   const later = (layer: 'neck' | 'top') => { for (const w of worn) if (w.layer === layer) { const info = mats.get(w.attach!.part); if (info) nodes.push(propNode(w, info.m, propById[w.asset]?.fit ? propById[w.asset].on : undefined, info)); } };
   // a waving paw belongs in front of the face
-  const order = !still && cat.motions.some((o) => o.id === 'wave') ? [...cat.parts.filter((q) => q.slot !== 'armR'), ...cat.parts.filter((q) => q.slot === 'armR')] : cat.parts;
+  let order = !still && cat.motions.some((o) => o.id === 'wave') ? [...cat.parts.filter((q) => q.slot !== 'armR'), ...cat.parts.filter((q) => q.slot === 'armR')] : cat.parts;
+  if (hc !== cat) { const all = order.filter((q) => q.slot === 'head' || onHead(q.slot)), l = restOrder(hc.view, real), sorted = [...all].sort((a, b) => l.indexOf(a.slot) - l.indexOf(b.slot)); order = order.map((q) => (all.includes(q) ? sorted.shift()! : q)); } // the far ear changes sides
   let neck = false; const face = order.findLast((q) => q.slot === 'head' || (onHead(q.slot) && mats.get(q.id)!.sprite)), heads = order.filter((q) => q.slot === 'head'); // glasses go on after the eyes
   for (const q of order) {
     const info = mats.get(q.id)!; if ((q.slot === 'head' || onHead(q.slot)) && !neck) { later('neck'); neck = true; }
     pieces(q, 'back');
-    const s = info.sprite; if (s) nodes.push({ item: cat, part: q, slot: q.slot, m: info.m, sprite: s, box: s.box, draw: (c) => { c.save(); c.transform(...info.m); put(c, s, info.bend, info.dir); if (!real && q.slot === 'head' && frame.tears !== null && cat.view !== 'rear') tears(c, s.eyes ?? [-1, 1].map((e) => ({ x: (s.box[0] + s.box[2]) / 2 + e * (s.box[2] - s.box[0]) * 0.2, y: s.box[1] + (s.box[3] - s.box[1]) * 0.6, rx: 40, ry: 40 })), frame.tears); c.restore(); } });
+    const s = info.sprite; if (s) nodes.push({ item: cat0, part: q, slot: q.slot, m: info.m, sprite: s, box: s.box, draw: (c) => { c.save(); c.transform(...info.m); put(c, s, info.bend, info.dir); if (!real && q.slot === 'head' && frame.tears !== null && hc.view !== 'rear') tears(c, s.eyes ?? [-1, 1].map((e) => ({ x: (s.box[0] + s.box[2]) / 2 + e * (s.box[2] - s.box[0]) * 0.2, y: s.box[1] + (s.box[3] - s.box[1]) * 0.6, rx: 40, ry: 40 })), frame.tears); c.restore(); } });
     if (q.slot !== 'head') pieces(q, 'part');
     if (q === face) {
-      const spots = frame.tears !== null && eyeSpots(cat); if (spots && spots.length) nodes.push({ item: cat, m: headM, box: [0, 0, 0, 0], draw: (c) => { c.save(); c.transform(...headM); tears(c, spots, frame.tears!); c.restore(); } });
+      const spots = frame.tears !== null && eyeSpots(hc); if (spots && spots.length) nodes.push({ item: cat0, m: headM, box: [0, 0, 0, 0], draw: (c) => { c.save(); c.transform(...headM); tears(c, spots, frame.tears!); c.restore(); } });
       for (const h of heads) pieces(h, 'part');
     }
   }

@@ -1,10 +1,10 @@
 // What the retouch studio can open, and where its result goes back.
-import { onHead } from '../art/cats.ts';
+import { type Slot, onHead } from '../art/cats.ts';
 import { propById } from '../art/props.ts';
-import { catIn, edit, get, itemOf, moment, partOf, set } from '../editor.ts';
+import { catIn, catSize, edit, get, itemOf, moment, partOf, set } from '../editor.ts';
 import { addAsset } from '../library.ts';
-import { type Sel, type Sprite, FULL, ctxOf, drawFinal, nodesOf, outline, paintKey, partSprite, propPaintKey, propSprite, settle } from '../render.ts';
-import { type Cat, type Mat, type Prop, SLOT_NAMES, at, propAt } from '../scene.ts';
+import { type Moment, type Node, type Sel, type Sprite, FULL, ctxOf, drawFinal, nodesOf, outline, paintKey, partSprite, propPaintKey, propSprite, settle } from '../render.ts';
+import { type Cat, type Mat, type Project, type Prop, SLOT_NAMES, at, propAt, uid } from '../scene.ts';
 import { labelOf } from './Inspector.tsx';
 import { nameOfProp } from './Stage.tsx';
 
@@ -33,6 +33,23 @@ function padded(s: Sprite & { mirror?: boolean }) {
   const pad = Math.round(Math.max(s.img.width, s.img.height) * 0.12), c = new OffscreenCanvas(s.img.width + pad * 2, s.img.height + pad * 2), x = ctxOf(c); x.drawImage(s.img, pad, pad); return { canvas: c, px: s.px + pad, py: s.py + pad, res: s.res };
 }
 
+/** Several pieces, or a whole scene, drawn into one picture. x0, y0: its corner on the meme. k: pixels per canvas unit. */
+async function flatten(what: (() => Node[]) | Project, mo: Moment) {
+  let x0 = 0, y0 = 0, k = 1, canvas = new OffscreenCanvas(1, 1);
+  await settle(() => {
+    if (typeof what !== 'function') { k = Math.min(2, 1600 / Math.max(what.w, what.h)); canvas = new OffscreenCanvas(Math.max(1, Math.round(what.w * k)), Math.max(1, Math.round(what.h * k))); drawFinal(ctxOf(canvas), what, mo, canvas.width, canvas.height); return; }
+    const nodes = what(), pts = nodes.flatMap((n) => [[0, 1], [2, 1], [2, 3], [0, 3]].map(([i, j]) => at(n.m, n.box[i], n.box[j]))), xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); if (!pts.length) return;
+    const m = 0.12 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); x0 = Math.min(...xs) - m; y0 = Math.min(...ys) - m; const w = Math.max(...xs) + m - x0, h = Math.max(...ys) + m - y0; k = Math.min(1.6, 1500 / Math.max(w, h));
+    canvas = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); const x = ctxOf(canvas); x.scale(k, k); x.translate(-x0, -y0); nodes.forEach((n) => n.draw(x));
+  });
+  return { canvas, x0, y0, k };
+}
+/** Adds some of a cat's parts to the meme as a single picture, such as a whole head or just the face. */
+export async function addGroup(cat: Cat, slots: Slot[], name: string) {
+  const { project } = get(), z = catSize(project), one: Cat = { ...cat, x: project.w / 2, y: project.h / 2, sx: z, sy: z, rot: 0, flip: false, hidden: false, keys: undefined, parts: cat.parts.filter((q) => slots.includes(q.slot)) }, mo = { ...moment(), still: true };
+  const { canvas, k } = await flatten(() => nodesOf({ ...project, items: [one] }, mo), mo); await add(canvas, name, project.w / 2, project.h / 2, 1 / k);
+}
+
 export async function load(key: SubjectKey, sel: Sel | null): Promise<Subject> {
   const { project } = get(), mo = moment(), item = itemOf(project, sel);
   if (key.kind === 'part' || key.kind === 'prop') {
@@ -47,17 +64,13 @@ export async function load(key: SubjectKey, sel: Sel | null): Promise<Subject> {
     const under = new OffscreenCanvas(project.w, project.h); await settle(() => { const x = ctxOf(under); x.clearRect(0, 0, project.w, project.h); drawFinal(x, project, mo, project.w, project.h); });
     return { name: 'Drawing', canvas: new OffscreenCanvas(project.w, project.h), px: 0, py: 0, res: 1, under, place: (x, y) => ({ x, y, k: 1, rot: 0 }), save: async (c, px, py) => add(c, 'Drawing', -px + c.width / 2, -py + c.height / 2, 1) };
   }
-  let x0 = 0, y0 = 0, w = project.w, h = project.h, k = Math.min(2, 1600 / Math.max(w, h)), canvas!: OffscreenCanvas; const cat = key.kind === 'merged' ? item : undefined, solo = !!cat && cat.type !== 'cat', name = cat ? (solo ? labelOf(cat) : 'Whole cat') : 'Whole scene';
-  await settle(() => {
-    const nodes = cat ? nodesOf(project, mo).filter((n) => n.item.id === cat.id || (n.item.type === 'prop' && n.item.attach?.cat === cat.id)) : [];
-    if (cat) { const pts = nodes.flatMap((n) => [[0, 1], [2, 1], [2, 3], [0, 3]].map(([i, j]) => at(n.m, n.box[i], n.box[j]))), xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); if (!pts.length) return; const m = 0.12 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); x0 = Math.min(...xs) - m; y0 = Math.min(...ys) - m; w = Math.max(...xs) + m - x0; h = Math.max(...ys) + m - y0; k = Math.min(1.6, 1500 / Math.max(w, h)); }
-    canvas = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); const x = ctxOf(canvas);
-    if (cat) { x.scale(k, k); x.translate(-x0, -y0); nodes.forEach((n) => n.draw(x)); } else drawFinal(x, { ...project, items: project.items.filter((i) => i.type !== 'lowres') }, mo, canvas.width, canvas.height);
-  });
+  const cat = key.kind === 'merged' ? item : undefined, solo = !!cat && cat.type !== 'cat', name = cat ? (solo ? labelOf(cat) : 'Whole cat') : 'Whole scene';
+  const { canvas, x0, y0, k } = await flatten(cat ? () => nodesOf(project, mo).filter((n) => n.item.id === cat.id || (n.item.type === 'prop' && n.item.attach?.cat === cat.id)) : { ...project, items: project.items.filter((i) => i.type !== 'lowres') }, mo);
   return { name, canvas, px: 0, py: 0, res: k, tip: solo ? 'Saves as a picture. The editable original stays in the layer list, hidden.' : cat ? 'Saves as one picture. The posable cat stays in the scene, hidden.' : 'Saves as one picture. Everything else stays in the scene, hidden.', place: (x, y) => ({ x: x0 + x / k, y: y0 + y / k, k: 1 / k, rot: 0 }),
     save: (c, px, py) => add(c, solo ? name : cat ? 'Merged cat' : 'Merged scene', x0 + (-px + c.width / 2) / k, y0 + (-py + c.height / 2) / k, 1 / k, { grounded: !!cat && !solo }, cat ? [cat.id] : project.items.filter((i) => i.type !== 'lowres').map((i) => i.id)) };
 }
 export async function add(c: OffscreenCanvas, name: string, x: number, y: number, k: number, more: Partial<Prop> = {}, hide: string[] = []) {
   const a = await addAsset(await toBlob(c), name, 'prop'), q: Prop = { ...propAt(a.id, { x, y }), name, sx: k, sy: k, ...more };
-  edit((p) => { let i = p.items.length; for (const o of p.items) if (hide.includes(o.id)) o.hidden = true; if (hide.length === 1) i = p.items.findIndex((o) => o.id === hide[0]) + 1; else { const low = p.items.findIndex((o) => o.type === 'lowres' && !o.one); if (hide.length && low >= 0) i = low; } p.items.splice(i, 0, q); }); set({ sel: { item: q.id } });
+  // the new picture keeps the low-res and blur of the layer it replaces
+  edit((p) => { let i = p.items.length; for (const o of p.items) if (hide.includes(o.id)) o.hidden = true; if (hide.length === 1) i = p.items.findIndex((o) => o.id === hide[0]) + 1; else { const low = p.items.findIndex((o) => o.type === 'lowres' && !o.one); if (hide.length && low >= 0) i = low; } p.items.splice(i, 0, q); if (hide.length === 1) p.items.push(...p.items.filter((o) => o.type === 'lowres' && o.one === hide[0]).map((o) => ({ ...structuredClone(o), id: uid(), one: q.id }))); }); set({ sel: { item: q.id } });
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Gif, gifDelays, lzw, mp4, palette } from './encode.ts';
 import { type Pixels, applyLiquid, backdrop, blank, combine, grow, liquid, liquify, splitSheet, wand, warp } from './pixels.ts';
-import { MOTIONS, type MotionId, POSES, TEMPLATES, applyPose, at, frameAt, inv, makeCat, makeProject, makeProp, mat, mul, poseFrom, recast, setKey, snapshot, tween, upgrade, vary, xf } from './scene.ts';
+import { MOTIONS, type MotionId, POSES, TEMPLATES, applyPose, at, facing, frameAt, inv, makeCat, makeProject, makeProp, mat, mul, poseFrom, recast, setKey, snapshot, turned, tween, upgrade, vary, xf } from './scene.ts';
 
 const box = (img: Pixels, x0: number, y0: number, w: number, h: number, c = [200, 80, 40, 255]) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) img.data.set(c, (y * img.width + x) * 4); return img; };
 const alphaSum = (p: Pixels) => { let s = 0; for (let k = 3; k < p.data.length; k += 4) s += p.data[k]; return s; };
@@ -28,7 +28,11 @@ test('a pose leans the whole cat and leaves the belly free to move alone; old pr
   belly.x = 30; const saved = poseFrom(cat, 'mine'), other = makeCat('silver'); applyPose(other, saved); assert.equal(other.lean.y, 118); assert.equal(other.parts.find((p) => p.slot === 'torso')!.x, 30);
   const old = makeProject('', [makeCat('mochi', { pose: 'running' })]), c = old.items[0] as typeof cat, t = c.parts.find((p) => p.slot === 'torso')!, lean = c.lean; Object.assign(t, lean); delete (c as Partial<typeof cat>).lean; upgrade(old); assert.deepEqual(c.lean, lean); assert.equal(t.rot, 0);
 });
-test('swapping between photo and plush cats adds and removes ears, eyes and muzzle', () => { const c = makeCat('ginger'); assert.equal(c.parts.length, 12); recast(c, 'mochi'); assert.equal(c.parts.length, 7); recast(c, 'tabby'); assert.equal(c.parts.length, 12); assert.equal(new Set(c.parts.map((p) => p.id)).size, 12); });
+test('swapping between photo and plush cats adds and removes ears, eyes and muzzle', () => { const c = makeCat('ginger'); assert.equal(c.parts.length, 13); recast(c, 'mochi'); assert.equal(c.parts.length, 7); recast(c, 'tabby'); assert.equal(c.parts.length, 13); assert.equal(new Set(c.parts.map((p) => p.id)).size, 13); });
+test('the head turns without the body, and old cats gain a separate nose once', () => {
+  const c = makeCat('ginger', { view: 'left' }); c.look = 'front'; assert.equal(facing(c, 'eyeL'), 'front'); assert.equal(facing(c, 'torso'), 'left'); assert.equal(turned(c, 'torso'), c);
+  const p = makeProject('', [makeCat('ginger')]), cat = p.items[0] as typeof c; cat.parts = cat.parts.filter((q) => q.slot !== 'nose'); upgrade(p); assert.equal(cat.parts.length, 12); delete p.v; upgrade(p); assert.deepEqual(cat.parts.map((q) => q.slot).slice(-2), ['mouth', 'nose']);
+});
 test('variations leave the original alone', () => { for (const t of TEMPLATES) for (const w of ['cat', 'expression', 'prop', 'background'] as const) { const p = t.make(), was = JSON.stringify(p), q = vary(p, w, ['mochi', 'biscuit', 'inky']); assert.equal(JSON.stringify(p), was); assert.notEqual(q.id, p.id); assert.notEqual(JSON.stringify(q.items) + JSON.stringify(q.bg), JSON.stringify(p.items) + JSON.stringify(p.bg), `${t.id} ${w}`); } });
 test('matrices invert', () => { const m = mul(mat({ x: 5, y: -9, rot: 33, sx: 2, sy: 0.5, flip: true }), mat({ rot: 80, x: 3 })), [x, y] = at(inv(m), ...at(m, 12, 34)); assert.ok(Math.abs(x - 12) < 1e-9 && Math.abs(y - 34) < 1e-9); });
 
