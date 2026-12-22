@@ -27,7 +27,10 @@ export interface Project {
   id: string; name: string; w: number; h: number; bg: Backdrop;
   shadow: { on: boolean; opacity: number; size: number; blur: number };
   items: Item[]; animated: boolean; duration: number; loop: boolean; updated: number; /** format, see `upgrade` */ v?: number;
+  /** a frame-by-frame video; the frame being edited shares `items` and `bg` with the project, see `pin` */ frames?: Shot[]; frame?: string; /** plays the frames */ filmed?: boolean;
 }
+/** One picture in a frame-by-frame video. `rev` changes whenever the picture does. */
+export interface Shot { id: string; secs: number; items: Item[]; bg: Backdrop; rev: number }
 
 export const FACE_NAMES: Record<Face, string> = { blank: 'Blank', happy: 'Happy', sad: 'Sad', embarrassed: 'Embarrassed', angry: 'Angry', confused: 'Confused', sleepy: 'Sleepy', shocked: 'Shocked', bored: 'Bored', asleep: 'Asleep' };
 export const VIEW_NAMES: Record<View, string> = { front: 'Front', 'front-left': 'Three-quarter left', 'front-right': 'Three-quarter right', left: 'Side left', right: 'Side right', rear: 'Behind' };
@@ -181,6 +184,29 @@ export function tween<T extends Xf & { keys?: Key[] }>(o: T, t: number, duration
 const pick = (k: Key) => ({ x: k.x, y: k.y, rot: k.rot, sx: k.sx, sy: k.sy });
 export function setKey(o: Xf & { keys?: Key[] }, key: Key) { o.keys = [...(o.keys ?? []).filter((k) => abs(k.t - key.t) > 0.04), key].sort((a, b) => a.t - b.t); }
 
+// ---------- frames ----------
+/** Makes the frame being edited and the canvas one and the same. */
+export function pin(p: Project): Project { const f = p.frames?.find((o) => o.id === p.frame) ?? p.frames?.[0]; if (f) { p.frame = f.id; f.items = p.items; f.bg = p.bg; } return p; }
+/** Every canvas in the project: its frames, or just the one. */
+export const canvases = (p: Project): { items: Item[]; bg: Backdrop; rev?: number }[] => (p.frames?.length ? p.frames : [p]);
+export const newFrame = (p: Project, secs = 0.3): Shot => ({ id: uid(), secs, items: structuredClone(p.items), bg: structuredClone(p.bg), rev: Date.now() });
+export const FRAME_SECS = [0.05, 5] as const;
+/** How long the video runs. */
+export const lengthOf = (p: Project) => (p.filmed && p.frames ? p.frames.reduce((s, f) => s + f.secs, 0) : p.duration);
+export const startOf = (p: Project, id = p.frame) => { let t = 0; for (const f of p.frames ?? []) { if (f.id === id) return t; t += f.secs; } return 0; };
+export function shotAt(p: Project, t: number): Shot { const l = p.frames!; let i = 0; for (let end = l[0].secs; i < l.length - 1 && t >= end - 1e-6; end += l[++i].secs); return l[i]; }
+export const showFrame = (p: Project, f: Shot): Project => ({ ...p, frame: f.id, items: f.items, bg: f.bg });
+/** How long each frame shows in a GIF, in hundredths of a second, without the rounding adding up. */
+export const shotDelays = (secs: number[]) => { let t = 0; return secs.map((s) => { const a = round(t * 100); t += s; return max(2, round(t * 100) - a); }); };
+
+// ---------- the project at one moment ----------
+export interface Moment { t: number; res: number; /** as posed: no motion, no keyframes */ still?: boolean }
+/** What there is to draw at a moment. Safe to apply twice. */
+export function now(p: Project, mo: Moment): [Project, Moment] {
+  if (p.filmed && p.frames?.length && !mo.still) return [{ ...showFrame(p, shotAt(p, mo.t)), filmed: false }, { ...mo, still: true }];
+  return [p, mo];
+}
+
 // ---------- making things ----------
 export const EYES: Eyes = { size: 1, pupil: 1, cross: 0, gazeX: 0, gazeY: 0 };
 export const BODY: Body = { head: 1, bellyW: 1, bellyH: 1, paws: 1, tail: 1 };
@@ -275,6 +301,6 @@ export function upgrade(p: Project): Project {
   for (const c of p.items) if (c.type === 'cat' && !c.lean) { const t = c.parts.find((q) => q.slot === 'torso'); c.lean = xf(t && { x: t.x, y: t.y, rot: t.rot, sx: t.sx, sy: t.sy }); if (t) Object.assign(t, xf()); }
   if ((p.v ?? 1) < 2) { p.v = 2; for (const c of p.items) if (c.type === 'cat') c.parts = c.parts.flatMap((q) => (q.slot === 'mouth' && !c.parts.some((o) => o.slot === 'nose') ? [q, { ...structuredClone(q), id: uid(), slot: 'nose' as const, paint: undefined }] : [q])); }
   const old = p as Project & { crunch?: Crunch & { on: boolean } }; if (old.crunch) { const { on, ...c } = old.crunch; if (on) p.items.push(makeLowRes(c)); delete old.crunch; }
-  return p;
+  return pin(p);
 }
 export const clampSize = (n: number) => min(4096, max(64, round(n) || 1080));

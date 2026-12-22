@@ -121,12 +121,20 @@ textarea { resize: vertical; }
 .motions { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
 .chip { display: flex; align-items: center; background: var(--mist); border-radius: 99px; } .chip > button { background: none; border-radius: 99px; padding: 6px 13px; } .chip.on { background: var(--bean-pale); } .chip.on > button { font-weight: 600; }
 .chip .slider { width: 92px; margin-right: 13px; font-size: 11px; line-height: 1; padding-top: 4px; } .chip .slider output { font-size: 10.5px; } .chip .slider input { height: 15px; }
-.timeline { display: flex; align-items: center; gap: 14px; } .timeline .play { background: var(--ink); color: #fff; border-radius: 99px; width: 74px; } .timeline .play:hover { background: #3a3050; }
+.timeline { display: flex; align-items: center; gap: 14px; } 
 .track { position: relative; flex: 1; height: 34px; background: var(--mist); border-radius: 9px; cursor: ew-resize; touch-action: none; margin: 0 6px; }
 .track i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--floor-deep); font-style: normal; pointer-events: none; } .track i span { font-size: 10.5px; color: var(--soft); padding-left: 4px; } .track i:last-of-type span { display: none; }
 .track b { position: absolute; top: 15px; width: 13px; height: 13px; margin-left: -6.5px; background: var(--iris); border: 2px solid var(--ink); transform: rotate(45deg); border-radius: 3px; pointer-events: none; } .track b.on { background: var(--bean); }
 .track em { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1.5px; border-radius: 9px; background: var(--ink); pointer-events: none; }
 .time-tools { display: flex; align-items: center; gap: 12px; } .secs { display: flex; align-items: center; gap: 5px; } .secs input { width: 58px; }
+
+/* ---------- frames ---------- */
+.motion.filmed { grid-template-columns: auto minmax(0, max-content) auto; justify-content: start; align-items: center; } .play { background: var(--ink); color: #fff; border-radius: 99px; width: 74px; } .play:hover:not(:disabled) { background: #3a3050; }
+.frames { list-style: none; margin: 0; padding: 3px; display: flex; gap: 8px; overflow-x: auto; min-width: 0; } .frames li { position: relative; flex: none; border-radius: 12px; padding: 4px; background: var(--mist); display: grid; justify-items: center; gap: 3px; } .frames li.on { background: var(--bean-pale); box-shadow: inset 0 0 0 2px var(--bean); } .frames li.over { box-shadow: inset 4px 0 0 var(--bean-deep); }
+.frames .pic { position: relative; padding: 0; height: 64px; background: #fff; border-radius: 9px; overflow: hidden; cursor: grab; } .frames .pic .thumb { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; } .frames .pic span { position: absolute; left: 3px; bottom: 3px; background: #ffffffd9; border-radius: 6px; padding: 0 5px; font-size: 11px; line-height: 15px; }
+.frames label { font-size: 11.5px; color: var(--soft); white-space: nowrap; } .frames input { width: 46px; padding: 2px 3px; font-size: 12px; text-align: right; } .frames .icon-btn { position: absolute; top: 2px; right: 2px; height: 21px; min-width: 21px; padding: 3px; background: #ffffffe6; } .frames li:not(:hover, :focus-within) .icon-btn { opacity: 0; }
+.add-frame { display: flex; align-items: center; gap: 6px; align-self: stretch; margin: 3px 0; background: var(--bean-pale); color: var(--bean-deep); border-radius: 12px; }
+.frame-tools { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; } .frame-tools .slider { width: 210px; }
 
 /* ---------- dialogs ---------- */
 dialog { border: 0; color: inherit; padding: 0; } dialog::backdrop { background: #221b3166; }

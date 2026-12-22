@@ -3,8 +3,9 @@ import { propById } from '../art/props.ts';
 import { addPicture, addProp, edit, endEdit, get, guard, itemOf, moment, move, open, partOf, playPause, set, shown, target, useArt, useEditor, watch } from '../editor.ts';
 import { lib, listProjects, onArt } from '../library.ts';
 import { type Box, type Sel, ctxOf, drawFinal, outline, parentFrame, pick } from '../render.ts';
-import { type Mat, type Project, type Xf, SLOT_NAMES, at, inv, isLimb, makeProp, mat, mul } from '../scene.ts';
+import { type Mat, type Project, type Xf, SLOT_NAMES, at, inv, isLimb, lengthOf, makeProp, mat, mul } from '../scene.ts';
 import { IconButton, typeWords } from './bits.tsx';
+import { ghost } from './Frames.tsx';
 import { withKey } from './keys.ts';
 import { drill } from './Parts.tsx';
 const { PI, abs, atan2, hypot, max, min, round } = Math;
@@ -31,7 +32,7 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
     const touch = () => { dirty.current = true; }, offs = [watch(touch), onArt(touch)]; let raf = 0, last = performance.now();
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop); const s = get(), dt = min(0.1, (now - last) / 1000); last = now;
-      if (s.playing) { const t = s.time + dt, d = s.project.duration; if (t < d) set({ time: t }); else if (s.project.loop) set({ time: t % d }); else set({ time: d, playing: false }); }
+      if (s.playing) { const t = s.time + dt, d = lengthOf(s.project); if (t < d) set({ time: t }); else if (s.project.loop) set({ time: t % d }); else set({ time: d, playing: false }); }
       if (dirty.current) { dirty.current = false; paint(canvas.current!, camRef.current); }
     };
     raf = requestAnimationFrame(loop); return () => { cancelAnimationFrame(raf); offs.forEach((f) => f()); };
@@ -53,14 +54,14 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
   const point = (e: { clientX: number; clientY: number }): [number, number] => { const r = wrap.current!.getBoundingClientRect(), c = camRef.current; return [(e.clientX - r.left - c.x) / c.z, (e.clientY - r.top - c.y) / c.z]; };
 
   function down(e: React.PointerEvent) {
-    if (e.button === 2) return; (document.activeElement as HTMLElement | null)?.blur?.();
-    const p = point(e), grip = (e.target as Element).getAttribute('data-grip') as Grip | null, s = get(), start = (d: Pick<Drag, 'sel' | 'kind'> & Partial<Drag>) => {
+    if (e.button === 2) return; let s = get(); (document.activeElement as HTMLElement | null)?.blur?.();
+    const p = point(e), grip = (e.target as Element).getAttribute('data-grip') as Grip | null, start = (d: Pick<Drag, 'sel' | 'kind'> & Partial<Drag>) => {
       const o = shown(s.project, d.sel); if (!o && d.kind !== 'pan') return;
       drag.current = { p0: p, screen: [e.clientX, e.clientY], frame: d.kind === 'pan' ? [1, 0, 0, 1, 0, 0] : parentFrame(s.project, d.sel, moment()), from: o ? { ...o } : { x: 0, y: 0, rot: 0, sx: 1, sy: 1 }, pivot: [0, 0], cam: camRef.current, moved: false, tag: 'drag' + Date.now(), ...d };
       wrap.current!.setPointerCapture(e.pointerId); setGrabbing(true);
     };
     if (e.button === 1 || space.current) { tapped.current = false; return start({ sel: { item: '' }, kind: 'pan' }); }
-    if (s.playing) set({ playing: false });
+    if (s.playing) { set({ playing: false }); s = get(); }
     if (grip && s.sel) { const o = outline(s.project, s.sel, moment()); if (o) start({ sel: s.sel, kind: grip, pivot: o.pivot, box: o.box, m: o.m }); return; }
     const n = pick(s.project, moment(), ...p); if (!n) { set({ sel: null }); return; }
     // the belly picks up the whole cat first and itself on a second click; heads, paws, feet and tails pose it
@@ -158,6 +159,7 @@ export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuid
     x.save(); x.translate(k.x, k.y); x.beginPath(); x.rect(0, 0, w, h); x.clip();
     if (p.bg.type === 'none') { x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.fillStyle = '#e6e4ee'; const q = 12; for (let j = 0; j * q < h; j++) for (let i = j % 2; i * q < w; i += 2) x.fillRect(i * q, j * q, q, q); }
     drawFinal(x, p, moment(), w, h);
+    if (ghost.on && p.filmed && !get().playing && p.frames!.length > 1) { const l = p.frames!, was = l[(l.findIndex((f) => f.id === p.frame) + l.length - 1) % l.length], g = new OffscreenCanvas(max(1, round(w * dpr)), max(1, round(h * dpr))); drawFinal(ctxOf(g), { ...p, items: was.items, bg: was.bg }, moment(), g.width, g.height, false); x.globalAlpha = 0.28; x.drawImage(g, 0, 0, w, h); }
     x.restore();
     if (guidesRef.current) { x.save(); x.translate(k.x, k.y); x.strokeStyle = 'rgba(201,61,102,.55)'; x.lineWidth = 1; x.setLineDash([5, 5]); x.strokeRect(w * SAFE, h * SAFE, w * (1 - 2 * SAFE), h * (1 - 2 * SAFE)); x.beginPath(); x.moveTo(w / 2, 0); x.lineTo(w / 2, h); x.moveTo(0, h / 2); x.lineTo(w, h / 2); x.stroke(); x.restore(); }
   }

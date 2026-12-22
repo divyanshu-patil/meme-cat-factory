@@ -7,7 +7,7 @@ import type { Job } from './art/jobs.ts';
 import { UP, baseOf, isReal, realPart } from './art/real.ts';
 import { crunch, soften } from './pixels.ts';
 import { type Fit, artChanged, facesOf, findPart, known, lib, picture, picturesLoading, tight, viewsOf } from './library.ts';
-import { type Caption, type Cat, type Figure, type Frame, GROUND, type Item, type LowRes, type Mat, type Part, type Project, type Prop, at, frameAt, inv, isLimb, joint, mat, mul, facing, rest, restOrder, restRot, turned, tween } from './scene.ts';
+import { type Caption, type Cat, type Figure, type Frame, GROUND, type Item, type LowRes, type Mat, type Moment, type Part, type Project, type Prop, at, frameAt, inv, isLimb, joint, mat, mul, facing, now, rest, restOrder, restRot, turned, tween } from './scene.ts';
 const { PI, abs, max, min, round } = Math;
 
 export type Box = [x0: number, y0: number, x1: number, y1: number];
@@ -186,7 +186,6 @@ const MOCHI = { crown: -372, eyes: -154 }, EYEWEAR = new Set(['glasses', 'shades
 const eyeSpots = (cat: Cat): EyeSpot[] | undefined => (isReal(cat.char) ? (['eyeL', 'eyeR'] as const).flatMap((s) => { const r = realPart(baseOf(cat.char), s, cat.view); return r ? [{ x: r.ax, y: r.ay, rx: ((r.cut.box[2] - r.cut.box[0]) / 2) * r.size * UP, ry: ((r.cut.box[3] - r.cut.box[1]) / 2) * r.size * UP }] : []; }) : undefined);
 /** Moves the whole object about its feet. */
 const sway = (o: Item, base: Mat, d: Frame['root'], ground: number): Mat => (d.x || d.y || d.rot || d.sx !== 1 || d.sy !== 1 ? mul(mul(base, mat({ x: d.x * (o.flip ? -1 : 1), y: d.y + ground })), mul(mat({ rot: d.rot, sx: d.sx, sy: d.sy }), mat({ y: -ground }))) : base);
-export interface Moment { t: number; res: number; still?: boolean }
 export const bodyLift = (c: Cat) => -(joint('footL', 'front')[1] * (c.body.bellyH - 1));
 
 function catNodes(p: Project, cat0: Cat, { t, res, still }: Moment): { nodes: Node[]; root: Mat; spine: Mat; headM: Mat } {
@@ -234,6 +233,7 @@ function catNodes(p: Project, cat0: Cat, { t, res, still }: Moment): { nodes: No
   return { nodes, root, spine, headM };
 }
 export function nodesOf(p: Project, mo: Moment): Node[] {
+  [p, mo] = now(p, mo);
   const out: Node[] = [];
   for (const i of p.items) {
     if (i.hidden || i.type === 'lowres') continue;
@@ -263,7 +263,7 @@ function shadow(c: Ctx, p: Project, i: Item, mo: Moment) {
 }
 /** Paints the finished composition in project units; scale the context first for other sizes. */
 export function drawProject(c: Ctx, p: Project, mo: Moment, backdrop = true) {
-  if (backdrop) drawBackdrop(c, p);
+  [p, mo] = now(p, mo); if (backdrop) drawBackdrop(c, p);
   if (p.shadow.on) for (const i of p.items) if (!i.hidden && (i.type === 'cat' || (i.type === 'prop' && i.grounded && !i.attach))) shadow(c, p, i, mo);
   // layers with their own blur or low-res go through it first, then a whole cat's effects apply to the cat as one picture
   const looks = new Map<string, LowRes[]>(); for (const i of p.items) if (i.type === 'lowres' && i.one && !i.hidden) looks.set(i.one, [...(looks.get(i.one) ?? []), i]);
@@ -283,6 +283,7 @@ function crunched(p: Project, look: LowRes, mo: Moment, draw: (c: Ctx) => void):
 const stamp = (c: Ctx, img: OffscreenCanvas, look: LowRes, w: number, h: number) => { c.save(); c.imageSmoothingEnabled = look.smooth; c.drawImage(img, 0, 0, w, h); c.restore(); };
 /** The finished meme at any size, exactly as previewed. A low-res or blur layer flattens everything under it; what is above it is drawn sharp on top. */
 export function drawFinal(c: Ctx, p: Project, mo: Moment, w: number, h: number, backdrop = true) {
+  [p, mo] = now(p, mo);
   const n = p.items.findLastIndex((i) => i.type === 'lowres' && !i.one && !i.hidden); c.save(); c.imageSmoothingQuality = 'high'; c.scale(w / p.w, h / p.h);
   if (n < 0) drawProject(c, p, mo, backdrop);
   else {
@@ -307,6 +308,7 @@ export function pick(p: Project, mo: Moment, x: number, y: number, ok: (n: Node)
 export interface Sel { item: string; part?: string }
 /** The selection outline: a matrix plus a box in that matrix's space. */
 export function outline(p: Project, sel: Sel, mo: Moment): { m: Mat; box: Box; pivot: [number, number]; node?: Node } | null {
+  [p, mo] = now(p, mo);
   const item = p.items.find((i) => i.id === sel.item); if (!item) return null;
   const nodes = nodesOf(p, mo);
   if (item.type === 'cat' && !sel.part) {
@@ -319,8 +321,8 @@ export function outline(p: Project, sel: Sel, mo: Moment): { m: Mat; box: Box; p
 }
 /** The coordinate frame an object's own x, y and rotation are measured in. */
 export function parentFrame(p: Project, sel: Sel, mo: Moment): Mat {
-  const item = p.items.find((i) => i.id === sel.item)!, still: Moment = mo;
-  if (item.type === 'cat') { if (!sel.part) return [1, 0, 0, 1, 0, 0]; const { spine, headM } = catNodes(p, item, still); return onHead(item.parts.find((o) => o.id === sel.part)!.slot) ? headM : spine; }
-  if (item.type === 'prop' && item.attach) { const n = nodesOf(p, still).find((q) => q.part?.id === item.attach!.part); if (n) return n.m; }
+  [p, mo] = now(p, mo); const item = p.items.find((i) => i.id === sel.item)!;
+  if (item.type === 'cat') { if (!sel.part) return [1, 0, 0, 1, 0, 0]; const { spine, headM } = catNodes(p, item, mo); return onHead(item.parts.find((o) => o.id === sel.part)!.slot) ? headM : spine; }
+  if (item.type === 'prop' && item.attach) { const n = nodesOf(p, mo).find((q) => q.part?.id === item.attach!.part); if (n) return n.m; }
   return [1, 0, 0, 1, 0, 0];
 }

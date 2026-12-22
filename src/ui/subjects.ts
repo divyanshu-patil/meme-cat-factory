@@ -3,8 +3,8 @@ import { type Slot, onHead } from '../art/cats.ts';
 import { propById } from '../art/props.ts';
 import { catIn, catSize, edit, get, itemOf, moment, partOf, set } from '../editor.ts';
 import { addAsset } from '../library.ts';
-import { type Moment, type Node, type Sel, type Sprite, FULL, ctxOf, drawFinal, nodesOf, outline, paintKey, partSprite, propPaintKey, propSprite, settle } from '../render.ts';
-import { type Cat, type Mat, type Project, type Prop, SLOT_NAMES, at, propAt, uid } from '../scene.ts';
+import { type Node, type Sel, type Sprite, FULL, ctxOf, drawFinal, nodesOf, outline, paintKey, partSprite, propPaintKey, propSprite, settle } from '../render.ts';
+import { type Moment, type Cat, type Mat, type Project, type Prop, SLOT_NAMES, at, propAt, uid } from '../scene.ts';
 import { labelOf } from './Inspector.tsx';
 import { nameOfProp } from './Stage.tsx';
 

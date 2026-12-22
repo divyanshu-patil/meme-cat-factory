@@ -2,16 +2,20 @@
 import { useSyncExternalStore } from 'react';
 import { addAsset, artVersion, facesOf, onArt, saveProject, touchRecent, viewsOf } from './library.ts';
 import { isReal } from './art/real.ts';
-import type { Moment, Sel } from './render.ts';
+import type { Sel } from './render.ts';
 import { FULL } from './render.ts';
-import { type Cat, type Item, type LowRes, type Part, type Project, type Prop, type Xf, blankProject, makeBlur, makeCat, makeLowRes, makeProp, propAt, recast, restOrder, setKey, snapshot, tween, uid } from './scene.ts';
+import { type Cat, type Item, type LowRes, type Moment, type Part, type Project, type Prop, type Xf, FRAME_SECS, blankProject, lengthOf, makeBlur, makeCat, makeLowRes, makeProp, newFrame, pin, propAt, recast, restOrder, setKey, shotAt, showFrame, snapshot, startOf, tween, uid } from './scene.ts';
 
 export interface State { project: Project; sel: Sel | null; time: number; playing: boolean; past: Project[]; future: Project[]; saved: 'saved' | 'saving' | 'failed'; note: { text: string; bad?: boolean; id: number } | null }
 let state: State = { project: blankProject(), sel: null, time: 0, playing: false, past: [], future: [], saved: 'saved', note: null };
 let subs: (() => void)[] = [];
 const subscribe = (f: () => void) => { subs.push(f); return () => { subs = subs.filter((g) => g !== f); }; };
 export const get = () => state;
-export const set = (patch: Partial<State>) => { state = { ...state, ...patch }; subs.forEach((f) => f()); };
+export const set = (patch: Partial<State>) => {
+  const halt = state.playing && patch.playing === false && !patch.project; state = { ...state, ...patch };
+  if (halt && state.project.filmed) { const p = state.project, f = shotAt(p, state.time); state = { ...state, project: showFrame(p, f), sel: keepSel(f, state.sel), time: startOf(p, f.id) }; } // stop on the frame that was showing
+  subs.forEach((f) => f());
+};
 export const useEditor = <T,>(pick: (s: State) => T): T => useSyncExternalStore(subscribe, () => pick(state));
 export const useArt = () => useSyncExternalStore(onArt, artVersion);
 export const watch = subscribe;
@@ -23,20 +27,22 @@ export const guard = (p: Promise<unknown>) => void p.catch((e) => { if (e?.name 
 let tag = '', tagTime = 0, timer: ReturnType<typeof setTimeout> | undefined;
 /** Changes the project. Repeated edits with the same tag (one drag, one slider) undo as one step. */
 export function edit(change: (p: Project) => void, as = '') {
+  if (state.playing && state.project.filmed) set({ playing: false });
   const next = structuredClone(state.project); change(next); next.updated = Date.now();
   const here = new Set(next.items.flatMap((i) => (i.type === 'cat' ? [i.id, ...i.parts.map((q) => q.id)] : [i.id]))); next.items = next.items.filter((i) => !(i.type === 'lowres' && i.one && !here.has(i.one))); // an effect goes when its layer goes
+  const shot = pin(next).frames?.find((f) => f.id === next.frame); if (shot) shot.rev = next.updated;
   const same = as !== '' && as === tag && Date.now() - tagTime < 1200; tag = as; tagTime = Date.now();
   set({ project: next, past: same ? state.past : [...state.past, state.project].slice(-120), future: [] }); autosave();
 }
 export const endEdit = () => { tag = ''; };
-const go = (from: 'past' | 'future', to: 'past' | 'future') => { const s = state[from], p = s.at(-1); if (!p) return; tag = ''; set({ project: p, [from]: s.slice(0, -1), [to]: [...state[to], state.project], sel: keepSel(p, state.sel), time: Math.min(state.time, p.duration) } as Partial<State>); autosave(); };
-const keepSel = (p: Project, s: Sel | null) => { const i = s && p.items.find((o) => o.id === s.item); return !i ? null : s!.part && !(i.type === 'cat' && i.parts.some((q) => q.id === s!.part)) ? { item: i.id } : s; };
+const go = (from: 'past' | 'future', to: 'past' | 'future') => { const s = state[from], p = s.at(-1); if (!p) return; tag = ''; set({ project: p, [from]: s.slice(0, -1), [to]: [...state[to], state.project], sel: keepSel(p, state.sel), playing: false, time: p.filmed ? startOf(p) : Math.min(state.time, p.duration) } as Partial<State>); autosave(); };
+const keepSel = (p: Pick<Project, 'items'>, s: Sel | null) => { const i = s && p.items.find((o) => o.id === s.item); return !i ? null : s!.part && !(i.type === 'cat' && i.parts.some((q) => q.id === s!.part)) ? { item: i.id } : s; };
 export const undo = () => go('past', 'future');
 export const redo = () => go('future', 'past');
 async function save() { clearTimeout(timer); timer = undefined; if (!state.project.items.length && !state.past.length) return; /* an untouched blank canvas isn't worth keeping */ try { await saveProject(state.project); set({ saved: 'saved' }); } catch (e) { console.error(e); set({ saved: 'failed' }); } }
 function autosave() { clearTimeout(timer); if (state.saved !== 'saving') set({ saved: 'saving' }); timer = setTimeout(() => void save(), 500); }
 export const saveNow = save;
-export const playPause = () => { const { project: p, playing, time } = state; if (p.animated) set({ playing: !playing, time: !playing && time >= p.duration ? 0 : time }); };
+export const playPause = () => { const { project: p, playing, time } = state; if (p.animated || (p.filmed && p.frames!.length > 1)) set({ playing: !playing, time: !playing && time >= lengthOf(p) ? 0 : time }); };
 export const unsaved = () => timer !== undefined;
 /** A reload comes back to the same meme; a new visit starts blank. */
 export const HERE = 'open-meme';
@@ -52,7 +58,7 @@ export const activeCat = (p: Project, s: Sel | null): Cat | undefined => { const
 export const heldBy = (p: Project, cat: Cat) => p.items.filter((i): i is Prop => i.type === 'prop' && i.attach?.cat === cat.id);
 export const catIn = (p: Project, id: string) => p.items.find((i): i is Cat => i.id === id && i.type === 'cat')!;
 /** Paused, the canvas shows the posed cat; motions only show while playing or scrubbing. */
-export const moment = (s: State = state): Moment => ({ t: s.time, res: FULL, still: !s.project.animated });
+export const moment = (s: State = state): Moment => ({ t: s.time, res: FULL, still: !(s.project.animated || (s.project.filmed && s.playing)) });
 
 /** Moves the selection. In a scene with keyframes this updates the keyframe under the playhead. */
 export function move(s: Sel, patch: Partial<Xf>, as: string) {
@@ -136,6 +142,35 @@ export const reorder = (a: Sel, b: Sel) => canReorder(a, b) && edit((p) => {
   const put = <T extends { id: string }>(l: T[], from: string, to: string) => { const j = l.findIndex((o) => o.id === to); l.splice(j, 0, ...l.splice(l.findIndex((o) => o.id === from), 1)); };
   if (a.part) put(catIn(p, a.item).parts, a.part, b.part!); else { const loose = p.items.filter((i) => !tied(i)), rest = p.items.filter(tied); put(loose, a.item, b.item); p.items = [...loose, ...rest]; }
 });
+// ---------- frames ----------
+export type Mode = 'still' | 'animated' | 'frames';
+export const modeOf = (p: Project): Mode => (p.filmed ? 'frames' : p.animated ? 'animated' : 'still');
+export function setMode(m: Mode) {
+  edit((p) => { p.animated = m === 'animated'; p.filmed = m === 'frames'; if (p.filmed && !p.frames?.length) p.frames = [newFrame(p)]; });
+  set({ time: m === 'frames' ? startOf(state.project) : 0, playing: m === 'animated' && !matchMedia('(prefers-reduced-motion: reduce)').matches });
+}
+export function goFrame(id: string) { const { project: p, sel } = state, f = p.frames?.find((o) => o.id === id); if (!f) return; tag = ''; if (state.playing) set({ playing: false }); set({ project: showFrame(p, f), sel: keepSel(f, sel), time: startOf(p, id) }); autosave(); }
+/** Goes round at the ends. */
+export const stepFrame = (by: 1 | -1) => { if (state.playing) set({ playing: false }); const { frames: l, frame, filmed } = state.project; if (!filmed || !l) return false; goFrame(l[(l.findIndex((f) => f.id === frame) + by + l.length) % l.length].id); return true; };
+/** Copies the frame on the canvas, right after it, and moves on to the copy. The first time, this is what starts a frame-by-frame video. */
+export function addFrame() {
+  if (!state.project.filmed) setMode('frames');
+  edit((p) => { const l = p.frames!, k = l.findIndex((f) => f.id === p.frame), n = newFrame(p, l[k].secs); l.splice(k + 1, 0, n); Object.assign(p, showFrame(p, n)); }); set({ time: startOf(state.project) });
+}
+export const dropFrame = (id: string) => { edit((p) => { const l = p.frames!, k = l.findIndex((f) => f.id === id); if (l.length < 2) return; l.splice(k, 1); if (p.frame === id) Object.assign(p, showFrame(p, l[Math.min(k, l.length - 1)])); }); set({ sel: keepSel(state.project, state.sel), time: startOf(state.project) }); };
+export const moveFrame = (id: string, to: number) => { const l = state.project.frames!, k = l.findIndex((f) => f.id === id), n = Math.min(l.length - 1, Math.max(0, to)); if (k < 0 || k === n) return; edit((p) => { p.frames!.splice(n, 0, ...p.frames!.splice(k, 1)); }); set({ time: startOf(state.project) }); };
+/** How long one frame shows, or all of them. */
+export const setSecs = (secs: number, id?: string) => { const v = Math.min(FRAME_SECS[1], Math.max(FRAME_SECS[0], secs || FRAME_SECS[0])); edit((p) => { for (const f of p.frames!) if (!id || f.id === id) f.secs = v; }, 'secs' + (id ?? '')); set({ time: startOf(state.project) }); };
+/** Puts a layer, with whatever it wears and its effects, into every other frame, replacing the same layer where there is one. */
+export function spread(id: string) {
+  edit((p) => {
+    const own = new Set([id]); for (const i of p.items) if (i.id === id && i.type === 'cat') i.parts.forEach((q) => own.add(q.id)); for (const i of p.items) if (i.type === 'prop' && i.attach?.cat === id) own.add(i.id);
+    const kin = p.items.filter((i) => own.has(i.id) || (i.type === 'lowres' && i.one && own.has(i.one))), top = kin.find((i) => i.id === id)!, cat = top.type === 'prop' && top.attach?.cat;
+    for (const f of p.frames!) if (f.id !== p.frame && (!cat || f.items.some((o) => o.id === cat))) { for (const i of kin) { const k = f.items.findIndex((o) => o.id === i.id), c = structuredClone(i); if (k < 0) f.items.push(c); else f.items[k] = c; } f.rev = Date.now(); }
+  });
+  say('Every frame has it now');
+}
+
 // ---------- low-res and blur layers ----------
 const isFx = (i: Item, blur: boolean): i is LowRes => i.type === 'lowres' && (i.blur !== undefined) === blur;
 /** The topmost layer of its kind that changes everything beneath it. */

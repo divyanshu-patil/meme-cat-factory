@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Gif, gifDelays, lzw, mp4, palette } from './encode.ts';
 import { type Pixels, applyLiquid, backdrop, blank, combine, grow, liquid, liquify, splitSheet, wand, warp } from './pixels.ts';
 import { FIELD, type Group, combo, press, show } from './ui/keys.ts';
-import { MOTIONS, type MotionId, POSES, TEMPLATES, applyPose, at, facing, frameAt, inv, makeCat, makeProject, makeProp, mat, mul, poseFrom, recast, setKey, snapshot, turned, tween, upgrade, vary, xf } from './scene.ts';
+import { MOTIONS, type MotionId, POSES, TEMPLATES, applyPose, at, facing, frameAt, inv, lengthOf, makeCat, makeProject, makeProp, mat, mul, newFrame, now, pin, poseFrom, recast, setKey, shotAt, shotDelays, showFrame, snapshot, startOf, turned, tween, upgrade, vary, xf } from './scene.ts';
 
 const box = (img: Pixels, x0: number, y0: number, w: number, h: number, c = [200, 80, 40, 255]) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) img.data.set(c, (y * img.width + x) * 4); return img; };
 const alphaSum = (p: Pixels) => { let s = 0; for (let k = 3; k < p.data.length; k += 4) s += p.data[k]; return s; };
@@ -42,6 +42,13 @@ test('keys are named the same on every keyboard, and fields keep their own', () 
   const ran: string[] = [], table: Group[] = [['', [['R', '', () => ran.push('box')], ['Mod+S', '', () => ran.push('save')], ['ArrowUp', '', () => ran.push('up')], ['Mod+C', '', () => false]]]], field = { matches: (q: string) => q === FIELD, closest: () => null, blur: () => ran.push('left') };
   for (const e of [k('r'), k('r', { repeat: true }), k('r', { target: field }), k('ArrowUp', { repeat: true }), k('s', { ctrlKey: true, target: field }), k('Escape', { target: field })]) press(e, table); assert.deepEqual(ran, ['box', 'up', 'save', 'left']);
   const c = k('c', { metaKey: true }); press(c, table); assert.equal(c.stopped, false);
+});
+test('frames: the canvas is the frame being edited, each shows for its own time, and the rounding never adds up', () => {
+  const p = makeProject('film', [makeCat('ginger')]), [a, b, c] = [newFrame(p, 0.3), newFrame(p, 0.05), newFrame(p, 0.455)]; Object.assign(p, { frames: [a, b, c], frame: b.id, filmed: true }); pin(p); p.items[0].x = 7;
+  assert.deepEqual([a, b, c].map((f) => f.items[0].x), [540, 7, 540]); assert.equal(a.items[0].id, b.items[0].id); assert.ok(Math.abs(lengthOf(p) - 0.805) < 1e-9); assert.equal(startOf(p, c.id), 0.35);
+  assert.deepEqual([0, 0.29, 0.3, 0.349, 0.35, 0.8, 99].map((t) => [a, b, c].indexOf(shotAt(p, t))), [0, 0, 1, 1, 2, 2, 2]);
+  const [q, mo] = now(p, { t: 0.32, res: 1 }); assert.equal(q.items[0].x, 7); assert.ok(mo.still); assert.equal(now(q, mo)[0], q); assert.equal(now(showFrame(p, c), { t: 0, res: 1, still: true })[0].items, c.items);
+  assert.equal(shotDelays(Array(30).fill(1 / 30)).reduce((x, y) => x + y), 100); const back = upgrade(JSON.parse(JSON.stringify(p))); assert.equal(back.frames![1].items, back.items); // a file loses the link, opening it puts it back
 });
 test('variations leave the original alone', () => { for (const t of TEMPLATES) for (const w of ['cat', 'expression', 'prop', 'background'] as const) { const p = t.make(), was = JSON.stringify(p), q = vary(p, w, ['mochi', 'biscuit', 'inky']); assert.equal(JSON.stringify(p), was); assert.notEqual(q.id, p.id); assert.notEqual(JSON.stringify(q.items) + JSON.stringify(q.bg), JSON.stringify(p.items) + JSON.stringify(p.bg), `${t.id} ${w}`); } });
 test('matrices invert', () => { const m = mul(mat({ x: 5, y: -9, rot: 33, sx: 2, sy: 0.5, flip: true }), mat({ rot: 80, x: 3 })), [x, y] = at(inv(m), ...at(m, 12, 34)); assert.ok(Math.abs(x - 12) < 1e-9 && Math.abs(y - 34) < 1e-9); });

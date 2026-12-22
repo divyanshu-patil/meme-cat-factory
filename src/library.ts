@@ -1,7 +1,7 @@
 // Everything the creator owns, kept in IndexedDB: artwork, cat packs, poses, characters, templates, projects.
 import { type Face, type Slot, type View, CATS, VIEWS, catById, onHead } from './art/cats.ts';
 import { type Cut, BASES, REAL, UP, cutOfArt, isReal, realPart, upright } from './art/real.ts';
-import { type Cat, type Pose, type Project, catName, upgrade } from './scene.ts';
+import { type Cat, type Item, type Pose, type Project, canvases, catName, upgrade } from './scene.ts';
 import { alphaMask, bounds } from './pixels.ts';
 
 export interface Asset { id: string; name: string; kind: 'prop' | 'sheet' | 'part' | 'paint' | 'photo'; blob: Blob }
@@ -120,7 +120,7 @@ export function facesOf(char: string, view: View): Set<HeadArt> {
 interface Bundle { format: 'meme-cat-factory'; version: 1; project: Project; packs: Pack[]; assets: { id: string; name: string; kind: Asset['kind']; data: string }[] }
 const toData = (b: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.onerror = () => no(r.error); r.readAsDataURL(b); });
 export async function bundle(project: Project): Promise<Blob> {
-  const packs = [...lib.packs.values()].filter((p) => project.items.some((i) => i.type === 'cat' && i.char === p.id)), text = JSON.stringify([project, packs]);
+  const packs = [...lib.packs.values()].filter((p) => canvases(project).some((f) => f.items.some((i) => i.type === 'cat' && i.char === p.id))), text = JSON.stringify([project, packs]);
   const assets = await Promise.all([...lib.assets.values()].filter((a) => text.includes(a.id)).map(async (a) => ({ id: a.id, name: a.name, kind: a.kind, data: await toData(a.blob) })));
   return new Blob([JSON.stringify({ format: 'meme-cat-factory', version: 1, project, packs, assets } satisfies Bundle)], { type: 'application/json' });
 }
@@ -128,7 +128,8 @@ export async function unbundle(file: Blob): Promise<Project> {
   let b: Bundle; try { b = JSON.parse(await file.text()); } catch { throw new Error('That file is not a Meme Cat Factory project.'); }
   const p = b?.project, num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   if (b?.format !== 'meme-cat-factory' || !p || !Array.isArray(p.items) || !num(p.w) || !num(p.h) || p.w > 4096 || p.h > 4096 || p.w < 1 || p.h < 1 || !num(p.duration) || !p.bg || !p.shadow) throw new Error('That file is not a Meme Cat Factory project.');
-  if (!p.items.every((i) => ['cat', 'prop', 'text', 'shape', 'lowres'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy, ...(i.type === 'lowres' ? [i.detail, i.jpeg, i.fry, i.colors, i.noise, i.blur ?? 1] : [])].every(num) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
+  if (p.frames && (!Array.isArray(p.frames) || !p.frames.every((f) => typeof f?.id === 'string' && num(f.secs) && f.secs > 0 && Array.isArray(f.items) && f.bg))) throw new Error('This project file is damaged: some of its frames can’t be read.');
+  if (!p.items.concat(p.frames?.flatMap((f) => f.items) ?? []).every((i: Item) => ['cat', 'prop', 'text', 'shape', 'lowres'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy, ...(i.type === 'lowres' ? [i.detail, i.jpeg, i.fry, i.colors, i.noise, i.blur ?? 1] : [])].every(num) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
   for (const a of b.assets ?? []) if (!lib.assets.has(a.id) && /^data:image\/(png|jpeg|webp|gif);base64,/.test(a.data)) await addAsset(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
   for (const k of b.packs ?? []) if (!lib.packs.has(k.id) && Array.isArray(k.parts)) await savePack(k);
   return upgrade(p);

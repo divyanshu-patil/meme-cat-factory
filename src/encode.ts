@@ -91,7 +91,7 @@ export function mp4(samples: Sample[], w: number, h: number, fps: number, avcC: 
 export const bitrate = (w: number, h: number, fps: number) => round(w * h * fps * 0.14 + 400_000);
 
 export type Progress = (done: number) => void;
-export interface Reel { w: number; h: number; fps: number; frames: number; draw: (i: number) => OffscreenCanvas }
+export interface Reel { w: number; h: number; fps: number; frames: number; /** how long each picture of a GIF shows, when they differ, in hundredths of a second */ delays?: number[]; draw: (i: number) => OffscreenCanvas }
 const breathe = () => new Promise((r) => setTimeout(r));
 
 export async function encodeMp4(r: Reel, tell: Progress, stop: AbortSignal): Promise<Blob> {
@@ -111,7 +111,7 @@ export async function encodeMp4(r: Reel, tell: Progress, stop: AbortSignal): Pro
 }
 export async function encodeGif(r: Reel, clear: boolean, loop: boolean, tell: Progress, stop: AbortSignal): Promise<Blob> {
   const grab = (i: number) => r.draw(i).getContext('2d')!.getImageData(0, 0, r.w, r.h), n = min(6, r.frames);
-  const g = new Gif(r.w, r.h, palette(Array.from({ length: n }, (_, i) => grab(floor((i * r.frames) / n))), clear ? 255 : 256), clear, loop), delays = gifDelays(r.frames, r.fps);
+  const g = new Gif(r.w, r.h, palette(Array.from({ length: n }, (_, i) => grab(floor((i * r.frames) / n))), clear ? 255 : 256), clear, loop), delays = r.delays ?? gifDelays(r.frames, r.fps);
   for (let i = 0; i < r.frames; i++) { if (stop.aborted) throw stop.reason; g.frame(grab(i), delays[i]); tell((i + 1) / r.frames); await breathe(); }
   return g.finish();
 }

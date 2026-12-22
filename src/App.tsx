@@ -1,9 +1,10 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { addFx, aim, addPicture, arrange, copy, duplicate, edit, flag, get, guard, itemOf, move, open, outer, paste, redo, remove, say, saveNow, set, shown, step, target, undo, unsaved, useEditor, useArt } from './editor.ts';
+import { addFrame, addFx, aim, addPicture, arrange, copy, duplicate, edit, flag, get, guard, itemOf, modeOf, move, open, outer, paste, redo, remove, say, saveNow, set, setMode, shown, step, stepFrame, target, undo, unsaved, useEditor, useArt } from './editor.ts';
 import { bundle, listProjects, removeProject, unbundle } from './library.ts';
-import { type Project, TEXT_STYLES, blankProject, clampSize, makeShape, makeText, uid } from './scene.ts';
+import { type Project, TEXT_STYLES, blankProject, canvases, clampSize, lengthOf, makeShape, makeText, uid } from './scene.ts';
 import { Dialog, Icon, IconButton, type IconName, Shortcuts, Splitter, download, pickFiles, typeWords } from './ui/bits.tsx';
-import { ExportDialog, slug } from './ui/ExportDialog.tsx';
+import { ExportDialog, fileName } from './ui/ExportDialog.tsx';
+import { Frames } from './ui/Frames.tsx';
 import { Inspector, labelOf } from './ui/Inspector.tsx';
 import { FIELD, type Group, type Row, press, show, withKey } from './ui/keys.ts';
 import { MotionBar, addKey } from './ui/MotionBar.tsx';
@@ -18,7 +19,7 @@ type Open = { kind: 'export' } | { kind: 'keys' } | { kind: 'projects' } | { kin
 const SIZES: [string, number, number][] = [['Square', 1080, 1080], ['Portrait 4:5', 1080, 1350], ['Story 9:16', 1080, 1920], ['Landscape 16:9', 1920, 1080]];
 
 /** Changes the canvas and keeps everything centred on it. */
-const resize = (w: number, h: number) => edit((p) => { const dx = (w - p.w) / 2, dy = (h - p.h) / 2; for (const i of p.items) if (!(i.type === 'prop' && i.attach)) { i.x += dx; i.y += dy; i.keys?.forEach((k) => { k.x += dx; k.y += dy; }); } p.w = w; p.h = h; });
+const resize = (w: number, h: number) => edit((p) => { const dx = (w - p.w) / 2, dy = (h - p.h) / 2; for (const f of canvases(p)) { for (const i of f.items) if (!(i.type === 'prop' && i.attach)) { i.x += dx; i.y += dy; i.keys?.forEach((k) => { k.x += dx; k.y += dy; }); } if (f.rev) f.rev = Date.now(); } p.w = w; p.h = h; });
 const drop = (item: Project['items'][number]) => { edit((p) => p.items.push(item)); set({ sel: { item: item.id } }); };
 
 type Tool = [icon: IconName, name: string, run: () => void, key: string];
@@ -64,10 +65,10 @@ export function App() {
       ['ArrowLeft', 'Nudge', () => nudge(-1, 0), '← ↑ ↓ →'], ['ArrowRight', '', () => nudge(1, 0)], ['ArrowUp', '', () => nudge(0, -1)], ['ArrowDown', '', () => nudge(0, 1)], ['Shift+ArrowLeft', 'Nudge further', () => nudge(-10, 0), show('Shift+') + ' ← ↑ ↓ →'], ['Shift+ArrowRight', '', () => nudge(10, 0)], ['Shift+ArrowUp', '', () => nudge(0, -10)], ['Shift+ArrowDown', '', () => nudge(0, 10)],
       ['H', 'Hide or show', () => { const { sel: s } = get(); if (s) flag(s, 'hidden'); }], ['Shift+H', 'Flip', () => onLayer((s) => move(s, { flip: !shown(get().project, s)!.flip }, ''), true)], ['Shift+L', 'Lock or unlock', () => { const { sel: s } = get(); if (s) flag(s, 'locked'); }]]],
     ['View', [['+ =', 'Zoom in', () => camera.zoom(1.25)], ['-', 'Zoom out', () => camera.zoom(1 / 1.25)], ['0', 'Fit to window', () => camera.fit()], ['1', 'Actual size', () => camera.actual()], ['', 'Move around', undefined, 'Hold Space and drag'], ['G', 'Guides', toggleGuides], ['\\', 'Open or close the library', library], ['/', 'Search the library', search]]],
-    ['Meme', [['Mod+Enter', 'Preview', () => setDialog({ kind: 'preview' })], ['Mod+E', 'Export', toExport], ['Mod+O', 'Your memes', () => setDialog({ kind: 'projects' })], ['Mod+S', 'Save now', () => guard(saveNow().then(() => say('Saved')))], ['', 'Play or pause', undefined, 'Space'], ['K', 'Add a keyframe', addKey], ['?', 'This list', () => setDialog({ kind: 'keys' })]]],
+    ['Meme', [['Mod+Enter', 'Preview', () => setDialog({ kind: 'preview' })], ['Mod+E', 'Export', toExport], ['Mod+O', 'Your memes', () => setDialog({ kind: 'projects' })], ['Mod+S', 'Save now', () => guard(saveNow().then(() => say('Saved')))], ['', 'Play or pause', undefined, 'Space'], ['K', 'Add a keyframe', addKey], ['N', 'Duplicate as the next frame', addFrame], ['.', 'Next frame', () => stepFrame(1)], [',', 'Frame before', () => stepFrame(-1)], ['?', 'This list', () => setDialog({ kind: 'keys' })]]],
   ];
   return (
-    <div className={`app${project.animated ? ' animated' : ''}`} style={{ '--shelf': `${panes.open ? panes.shelf : 0}px`, '--inspector': `${panes.inspector}px` } as React.CSSProperties}>
+    <div className={`app${project.animated || project.filmed ? ' animated' : ''}`} style={{ '--shelf': `${panes.open ? panes.shelf : 0}px`, '--inspector': `${panes.inspector}px` } as React.CSSProperties}>
       <header className="top">
         <IconButton icon="panel" label={panes.open ? 'Close library' : 'Open library'} keys={'\\'} on={panes.open} onClick={library} />
         <h1>Meme Cat Factory</h1>
@@ -77,7 +78,7 @@ export function App() {
         <button type="button" onClick={() => guard(open(blankProject()))}>New</button><button type="button" title={withKey('Your memes', 'Mod+O')} onClick={() => setDialog({ kind: 'projects' })}>Open</button>
         <IconButton icon="undo" label="Undo" keys="Mod+Z" disabled={!(can & 1)} onClick={undo} /><IconButton icon="redo" label="Redo" keys="Mod+Shift+Z" disabled={!(can & 2)} onClick={redo} />
         <label className="field inline"><span className="sr">Canvas size</span><select value={preset ? preset[0] : 'custom'} onChange={(e) => { const s = SIZES.find(([n]) => n === e.target.value); if (s) resize(s[1], s[2]); else { const v = prompt('Canvas size in pixels, width × height', `${project.w} × ${project.h}`)?.match(/(\d+)\D+(\d+)/); if (v) resize(clampSize(+v[1]), clampSize(+v[2])); } }}>{SIZES.map(([n]) => <option key={n}>{n}</option>)}<option value="custom">{preset ? 'Custom size…' : `Custom ${project.w} × ${project.h}`}</option></select></label>
-        <div className="switch" role="group" aria-label="Still or animated"><button type="button" aria-pressed={!project.animated} onClick={() => { edit((p) => { p.animated = false; }); set({ playing: false, time: 0 }); }}>Still</button><button type="button" aria-pressed={project.animated} onClick={() => { edit((p) => { p.animated = true; }); set({ playing: !matchMedia('(prefers-reduced-motion: reduce)').matches, time: 0 }); }}>Animated</button></div>
+        <div className="switch" role="group" aria-label="Kind of meme">{([['still', 'Still', 'One picture'], ['animated', 'Animated', 'Motions and keyframes'], ['frames', 'Frames', 'A looping video made picture by picture']] as const).map(([m, name, tip]) => <button key={m} type="button" title={tip} aria-pressed={modeOf(project) === m} onClick={() => modeOf(project) !== m && setMode(m)}>{name}</button>)}</div>
         <IconButton icon="keyboard" label="Keyboard shortcuts" keys="?" onClick={() => setDialog({ kind: 'keys' })} />
         <button type="button" title={withKey('Preview', 'Mod+Enter')} onClick={() => setDialog({ kind: 'preview' })}>Preview</button><button type="button" className="primary" title={withKey('Export', 'Mod+E')} onClick={toExport}>Export</button>
       </header>
@@ -90,6 +91,7 @@ export function App() {
       <Splitter label="Drag to resize the settings" grow="left" size={panes.inspector} min={230} max={560} onSize={(inspector) => pane({ inspector })} />
       <Inspector onImport={importArt} retouch={retouch} layers={panes.layers} onLayers={(layers) => pane({ layers })} />
       {project.animated && <MotionBar />}
+      {project.filmed && <Frames />}
       {dialog?.kind === 'export' && <ExportDialog onClose={close} />}
       {dialog?.kind === 'projects' && <Projects onClose={close} />}
       {dialog?.kind === 'keys' && <Shortcuts groups={table.current} onClose={close} />}
@@ -106,7 +108,7 @@ function Projects({ onClose }: { onClose: () => void }) {
   const load = () => guard(pickFiles('.json,application/json').then(async ([f]) => { if (!f) return; const p = await unbundle(f); await open({ ...p, id: uid() }); say(`Opened ${p.name}`); onClose(); }));
   return (
     <Dialog title="Your memes" onClose={onClose}>
-      <div className="row"><button type="button" onClick={load}>Open a project file</button><button type="button" onClick={() => guard(bundle(here).then((b) => { download(b, `${slug(here)}.memecat.json`); say('Saved a backup file with all its artwork'); }))}>Save this one as a file</button></div>
+      <div className="row"><button type="button" onClick={load}>Open a project file</button><button type="button" onClick={() => guard(bundle(here).then((b) => { download(b, `${fileName(here)}.memecat.json`); say('Saved a backup file with all its artwork'); }))}>Save this one as a file</button></div>
       {!list ? <p className="note">Loading</p> : <ul className="cards big">{list.map((p) => <li key={p.id} className={`card${p.id === here.id ? ' on' : ''}`}><button type="button" className="card-main" onClick={() => { guard(open(p)); onClose(); }}><Thumb make={() => p} id={p.id + p.updated} plain={false} /><span>{p.name}</span><small>{new Date(p.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</small></button>{p.id !== here.id && <span className="card-tools"><IconButton icon="trash" label={`Delete ${p.name}`} onClick={() => { if (confirm(`Delete “${p.name}”? This can’t be undone.`)) guard(removeProject(p.id).then(() => setList(list.filter((o) => o.id !== p.id)))); }} /></span>}</li>)}</ul>}
     </Dialog>
   );
@@ -114,6 +116,6 @@ function Projects({ onClose }: { onClose: () => void }) {
 /** The finished meme alone, playing if it moves. */
 function Preview({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null), art = useArt(), p = useEditor((s) => s.project);
-  useEffect(() => { let raf = 0; const c = ref.current!, t0 = performance.now(), x = ctxOf(c), draw = () => { const s = (performance.now() - t0) / 1000, t = p.loop ? s % p.duration : Math.min(s, p.duration); x.clearRect(0, 0, p.w, p.h); drawFinal(x, p, { t, res: FULL, still: !p.animated }, p.w, p.h); if (p.animated) raf = requestAnimationFrame(draw); }; draw(); return () => cancelAnimationFrame(raf); }, [p, art]);
+  useEffect(() => { let raf = 0; const c = ref.current!, t0 = performance.now(), x = ctxOf(c), draw = () => { const s = (performance.now() - t0) / 1000, end = lengthOf(p), t = p.loop ? s % end : Math.min(s, end), moves = p.animated || p.filmed; x.clearRect(0, 0, p.w, p.h); drawFinal(x, p, { t, res: FULL, still: !moves }, p.w, p.h); if (moves) raf = requestAnimationFrame(draw); }; draw(); return () => cancelAnimationFrame(raf); }, [p, art]);
   return <Dialog title="Preview" onClose={onClose}><canvas ref={ref} width={p.w} height={p.h} className={`preview${p.bg.type === 'none' ? ' checks' : ''}`} /></Dialog>;
 }
