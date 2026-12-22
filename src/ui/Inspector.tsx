@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 import { type View, VIEWS } from '../art/cats.ts';
 import { propById } from '../art/props.ts';
 import { isReal } from '../art/real.ts';
@@ -193,7 +193,7 @@ function ScenePanel({ project }: { project: Project }) {
   </>;
 }
 
-const nameOfId = (p: Project, id?: string) => { for (const i of p.items) { if (i.id === id) return labelOf(i); const q = i.type === 'cat' && i.parts.find((o) => o.id === id); if (q) return SLOT_NAMES[q.slot]; } return undefined; };
+const nameOfId = (p: Project, id?: string) => { for (const i of p.items) { if (i.id === id) return i.type === 'cat' ? `Cat ${p.items.filter((o) => o.type === 'cat').indexOf(i) + 1}` : labelOf(i); const q = i.type === 'cat' && i.parts.find((o) => o.id === id); if (q) return SLOT_NAMES[q.slot]; } return undefined; };
 /** Everything on the canvas, front to back. The cat being edited opens up into its parts. */
 function Layers({ project, sel, height, onHeight }: { project: Project; sel: Sel | null; height: number; onHeight: (n: number) => void }) {
   const [open, setOpen] = useState(true), active = activeCat(project, sel), loose = project.items.filter((i) => !(i.type === 'prop' && i.attach) && !(i.type === 'lowres' && i.one)).reverse(); let n = project.items.filter((i) => i.type === 'cat').length + 1;
@@ -237,7 +237,12 @@ export function Inspector({ onImport, retouch, saveCat, layers, onLayers }: { la
         {item.type === 'prop' && <PropPanel key={item.id} prop={item} sel={sel!} project={project} />}
         {item.type === 'text' && <TextPanel key={item.id} text={item} sel={sel!} />}
         {item.type === 'shape' && <ShapePanel key={item.id} shape={item} sel={sel!} />}
-        {item.type === 'lowres' && <Section title={`${labelOf(item)} layer`}><Look layer={item} project={project} /><Choice label="Applies to" value={item.one ? 'one' : 'all'} options={[['one', nameOfId(project, item.one) ?? 'One layer'], ['all', 'Everything under it']]} onChange={(v) => setReach(item.id, v === 'all')} />{!item.one && <p className="note">Drag it down the layer list, or drag something above it, to keep that part sharp.</p>}</Section>}
+        {item.type === 'lowres' && <Section title={`${labelOf(item)} layer`}>
+          <label className="field"><span>Applies to</span><select value={item.one ?? ''} onChange={(e) => setReach(item.id, e.target.value || undefined)}>
+            <option value="">Everything under it</option>
+            {project.items.filter((i) => i.type !== 'lowres').reverse().map((i) => <Fragment key={i.id}><option value={i.id}>Only {nameOfId(project, i.id)}</option>{i.type === 'cat' && [...i.parts].reverse().map((q) => <option key={q.id} value={q.id}>{'\u2003'}Only its {SLOT_NAMES[q.slot].toLowerCase()}</option>)}</Fragment>)}
+          </select></label>
+          <Look layer={item} project={project} />{!item.one && <p className="note">Drag it down the layer list, or drag something above it, to keep that part sharp.</p>}</Section>}
         {item.type !== 'lowres' && <Effects sel={sel!} retouch={retouch} />}
       </fieldset>}
       {!item && <ScenePanel project={project} />}

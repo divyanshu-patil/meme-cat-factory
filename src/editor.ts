@@ -125,24 +125,29 @@ export const reorder = (a: Sel, b: Sel) => canReorder(a, b) && edit((p) => {
 const isFx = (i: Item, blur: boolean): i is LowRes => i.type === 'lowres' && (i.blur !== undefined) === blur;
 /** The topmost layer of its kind that changes everything beneath it. */
 export const lowLayer = (p: Project, blur = false) => p.items.findLast((i): i is LowRes => isFx(i, blur) && !i.one);
+/** What the tools should work on: with an effect selected, the layer it belongs to. */
+export const aim = (p: Project, s: Sel | null): Sel | null => {
+  const i = itemOf(p, s); if (i?.type !== 'lowres') return s; if (!i.one) return null;
+  const on = p.items.find((o) => o.id === i.one || (o.type === 'cat' && o.parts.some((q) => q.id === i.one))); return on ? { item: on.id, part: on.id === i.one ? undefined : i.one } : null;
+};
 /** Adds a layer for the selected thing only, or over everything when nothing is selected. Selects the one already there instead of stacking a second. */
 export function addFx(blur: boolean, all = false) {
-  const { project: p, sel } = state, i = itemOf(p, sel), one = all || !i || i.type === 'lowres' ? undefined : (sel!.part ?? i.id), had = p.items.find((o) => isFx(o, blur) && o.one === one), l = had ?? (blur ? makeBlur({ one }) : makeLowRes({ one }));
+  const { project: p, sel } = state, on = all ? null : aim(p, sel), one = on ? (on.part ?? on.item) : undefined, had = p.items.find((o) => isFx(o, blur) && o.one === one), l = had ?? (blur ? makeBlur({ one }) : makeLowRes({ one }));
   if (!had) edit((q) => q.items.push(l)); set({ sel: { item: l.id } });
 }
-/** Switches an effect between one layer and everything under it. */
-export const setReach = (id: string, all: boolean) => edit((p) => {
-  const l = p.items.find((i): i is LowRes => i.id === id && i.type === 'lowres')!, holds = (i: Item) => i.id === l.one || (i.type === 'cat' && i.parts.some((q) => q.id === l.one)), at = p.items.indexOf(l);
-  if (!all) { const under = p.items.slice(0, at).findLast((i) => !tied(i) && i.type !== 'lowres' && !i.hidden); if (under) l.one = under.id; return; }
-  let k = p.items.findIndex(holds); const on = p.items[k]; if (on?.type === 'prop' && on.attach) k = p.items.findIndex((i) => i.id === on.attach!.cat); delete l.one; p.items.splice(at, 1); p.items.splice(k < 0 ? p.items.length : k + (at < k ? 0 : 1), 0, l);
+/** Points an effect at one layer, or at everything under it. */
+export const setReach = (id: string, one?: string) => edit((p) => {
+  const l = p.items.find((i): i is LowRes => i.id === id && i.type === 'lowres')!, at = p.items.indexOf(l);
+  if (one) { l.one = one; p.items = p.items.filter((o) => o === l || !(isFx(o, l.blur !== undefined) && o.one === one)); return; }
+  let k = p.items.findIndex((i) => i.id === l.one || (i.type === 'cat' && i.parts.some((q) => q.id === l.one))); const on = p.items[k]; if (on?.type === 'prop' && on.attach) k = p.items.findIndex((i) => i.id === on.attach!.cat); delete l.one; p.items.splice(at, 1); p.items.splice(k < 0 ? p.items.length : k + (at < k ? 0 : 1), 0, l);
 });
 export const isLow = (p: Project, id: string, blur = false) => { const n = p.items.findIndex((i) => i.id === id); return p.items.some((i, k) => isFx(i, blur) && !i.hidden && (i.one ? i.one === id : n >= 0 && k > n)); };
 /** The cat a body part or worn thing belongs to, whose effects it shares. */
 export const holderOf = (p: Project, s: Sel): string | undefined => { const i = itemOf(p, s); return s.part ? s.item : i?.type === 'prop' ? i.attach?.cat : undefined; };
-/** Turns low-res or blur on or off for one layer: off lifts it over any layer covering everything, on sends it back under. With none to go under it gets its own. */
+/** Turns low-res or blur on or off for one layer and nothing else. Only a layer lying under a full effect has to move, above it, to get out from under it. */
 export const setLow = (id: string, on: boolean, blur = false) => edit((p) => {
-  const i = p.items.find((o) => o.id === id && !tied(o)), full = !i ? [] : p.items.filter((o) => isFx(o, blur) && !o.one && !o.hidden); p.items = p.items.filter((o) => !(isFx(o, blur) && o.one === id));
-  if (on && !full.length) { p.items.push(blur ? makeBlur({ one: id }) : makeLowRes({ one: id })); return; } if (!full.length) return;
-  p.items = p.items.filter((o) => o !== i); const at = p.items.indexOf(on ? full[0] : full.at(-1)!); p.items.splice(on ? at : at + 1, 0, i!);
+  if (on) { if (!isLow(p, id, blur)) p.items = [...p.items.filter((o) => !(isFx(o, blur) && o.one === id)), blur ? makeBlur({ one: id }) : makeLowRes({ one: id })]; return; }
+  p.items = p.items.filter((o) => !(isFx(o, blur) && o.one === id)); const n = p.items.findIndex((o) => o.id === id && !tied(o)), top = p.items.findLastIndex((o) => isFx(o, blur) && !o.one && !o.hidden);
+  if (n >= 0 && n < top) p.items.splice(top, 0, ...p.items.splice(n, 1));
 });
 export const flag = (s: Sel, key: 'hidden' | 'locked') => edit((p) => { const o = target(p, s); if (o) o[key] = !o[key]; });
