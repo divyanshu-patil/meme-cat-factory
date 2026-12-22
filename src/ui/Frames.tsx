@@ -29,7 +29,9 @@ function Frame({ f, i, on }: { f: Shot; i: number; on: boolean }) {
 /** One length for every frame. */
 export function EveryFrame() { const p = useEditor((s) => s.project), l = p.frames!, same = l.every((f) => f.secs === l[0].secs); return <Slider label="Every frame shows for" value={lengthOf(p) / l.length} min={FRAME_SECS[0]} max={2} step={0.05} show={(v) => (same ? secs(v) : `about ${secs(v)}`)} onChange={(v) => setSecs(v)} onDone={endEdit} />; }
 
-export function Frames() {
+/** Says which sound the video has, and opens the choice. */
+export const SoundButton = ({ onClick }: { onClick: () => void }) => { const s = useEditor((x) => x.project.sound); return <button type="button" className="sound-btn" aria-pressed={!!s} title={withKey('Sound', 'M')} onClick={onClick}><Icon name="sound" />{s?.name ?? 'Add sound'}</button>; };
+export function Frames({ onSound }: { onSound: () => void }) {
   const p = useEditor((s) => s.project), playing = useEditor((s) => s.playing), sel = useEditor((s) => s.sel), many = p.frames!.length > 1, [faint, setFaint] = useState(ghost.on), item = p.items.find((i) => i.id === sel?.item);
   return (
     <section className="motion filmed" aria-label="Frames">
@@ -39,6 +41,7 @@ export function Frames() {
       <div className="frame-tools">
         <EveryFrame />
         <p className="note">{p.frames!.length} {many ? 'frames' : 'frame'}, {secs(lengthOf(p))}</p>
+        <SoundButton onClick={onSound} />
         <Toggle label="Loop" on={p.loop} onChange={(v) => edit((o) => { o.loop = v; })} />
         <Toggle label="Show the frame before" on={faint} disabled={!many} onChange={(v) => { ghost.on = v; setFaint(v); set({}); }} />
         {item && item.type !== 'lowres' && many && <button type="button" onClick={() => spread(item.id)}>Put this layer in every frame</button>}

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { NOISES, RATE, lay } from './audio.ts';
 import { Gif, gifDelays, lzw, mp4, palette } from './encode.ts';
 import { FACES, type Face, lidded, mouthOf } from './art/cats.ts';
 import { type Pixels, applyLiquid, backdrop, blank, combine, grow, liquid, liquify, splitSheet, wand, warp } from './pixels.ts';
@@ -106,4 +107,15 @@ test('MP4: box sizes add up and sample offsets point at the data', () => {
   const f = mp4([{ data: Uint8Array.of(1, 2, 3), key: true }, { data: Uint8Array.of(9, 8), key: false }], 64, 48, 30, Uint8Array.of(1)), v = new DataView(f.buffer); let o = 0; const names: string[] = [];
   while (o < f.length) { names.push(String.fromCharCode(...f.subarray(o + 4, o + 8))); o += v.getUint32(o); } assert.equal(o, f.length); assert.deepEqual(names, ['ftyp', 'moov', 'mdat']);
   const k = Buffer.from(f).indexOf('stco'); assert.equal(f[v.getUint32(k + 12)], 1); assert.equal(f[v.getUint32(k + 16)], 9);
+});
+test('MP4: a sound track sits beside the picture and its offsets point at its packets', () => {
+  const frames = Array.from({ length: 6 }, (_, i) => ({ data: Uint8Array.of(200 + i, 1), key: i === 0 })), packets = Array.from({ length: 9 }, (_, i) => Uint8Array.of(100 + i, 2, 3)), f = mp4(frames, 64, 48, 30, Uint8Array.of(1), { packets, rate: 48000, config: Uint8Array.of(0x11, 0x90), lead: 0, length: 9600 }), v = new DataView(f.buffer), b = Buffer.from(f);
+  const table = (from: number) => { const k = b.indexOf('stco', from), n = v.getUint32(k + 8); return [k, Array.from({ length: n }, (_, i) => f[v.getUint32(k + 12 + i * 4)])] as const; }, [k, seen] = table(0), [, heard] = table(k + 4);
+  assert.deepEqual(seen, [200, 201, 202, 203, 204, 205]); assert.deepEqual(heard, packets.map((p) => p[0])); let o = 0; while (o < f.length) o += v.getUint32(o); assert.equal(o, f.length); assert.ok(b.includes('mp4a') && b.includes('esds'));
+});
+test('sound: noises are clean and repeatable, and a clip lands where it is put', () => {
+  for (const n of NOISES) { const x = n.make(), top = x.reduce((m, v) => Math.max(m, Math.abs(v)), 0); assert.ok(top > 0.8 && top <= 0.861 && x.every(Number.isFinite), n.id); assert.ok(Math.abs(x[0]) < 0.05 && Math.abs(x.at(-1)!) < 0.05, `${n.id} starts and ends quietly`); assert.deepEqual(x, n.make()); }
+  const clip = [Float32Array.from({ length: RATE / 2 }, (_, i) => (i + 1) / RATE)], s = { id: '', name: '', at: 0.25, from: 0.1, gain: 1, again: false }, [l, r] = lay(clip, s, 1); assert.equal(l.length, RATE); assert.deepEqual(l, r);
+  assert.equal(l[RATE / 4 - 1], 0); assert.ok(Math.abs(l[RATE / 4] - 0.1) < 1e-3); assert.equal(l[Math.round(RATE * 0.66)], 0); assert.ok(lay(clip, { ...s, again: true }, 1)[0][Math.round(RATE * 0.66)] > 0.1); assert.equal(l[RATE - 1], 0);
+  const twice = lay(clip, { ...s, gain: 9 }, 1, 2)[0]; assert.equal(twice.length, RATE * 2); assert.equal(twice[RATE * 1.3], twice[RATE * 0.3]); assert.equal(Math.max(...twice.subarray(RATE / 4, RATE / 3)), 1); // never past full
 });

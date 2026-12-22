@@ -2,6 +2,7 @@
 import { type BodySlot, type Eyes, type Face, HEAD_SLOTS, SLOTS, type Slot, VIEWS, type View, catById, onHead, plainEyes } from './art/cats.ts';
 import { type Layer, propById } from './art/props.ts';
 import { REAL, baseOf, isReal, realPart } from './art/real.ts';
+import type { Sound } from './audio.ts';
 import type { Crunch } from './pixels.ts';
 const { PI, abs, cos, max, min, round, sin } = Math;
 
@@ -30,6 +31,7 @@ export interface Project {
   shadow: { on: boolean; opacity: number; size: number; blur: number };
   items: Item[]; animated: boolean; duration: number; loop: boolean; updated: number; /** format, see `upgrade` */ v?: number;
   /** a frame-by-frame video; the frame being edited shares `items` and `bg` with the project, see `pin` */ frames?: Shot[]; frame?: string; /** plays the frames */ filmed?: boolean;
+  sound?: Sound;
 }
 /** One picture in a frame-by-frame video. `rev` changes whenever the picture does. */
 export interface Shot { id: string; secs: number; items: Item[]; bg: Backdrop; rev: number }

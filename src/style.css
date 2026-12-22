@@ -129,6 +129,8 @@ textarea { resize: vertical; }
 .track b { position: absolute; top: 15px; width: 13px; height: 13px; margin-left: -6.5px; background: var(--iris); border: 2px solid var(--ink); transform: rotate(45deg); border-radius: 3px; pointer-events: none; } .track b.on { background: var(--bean); }
 .track u { position: absolute; top: 17px; width: 10px; height: 10px; margin-left: -5px; background: var(--bean); border: 2px solid var(--ink); border-radius: 50%; pointer-events: none; } .track u.on { background: var(--ink); }
 .changes { display: grid; gap: 6px; } .changes li { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 6px; align-items: center; } .changes .when { display: flex; align-items: center; gap: 4px; color: var(--soft); } .changes .when input { padding: 5px 4px; } .changes .what { display: grid; gap: 6px; }
+.track s { position: absolute; bottom: 0; height: 6px; border-radius: 4px; background: var(--floor-deep); pointer-events: none; }
+.sound-btn { display: flex; align-items: center; gap: 6px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; } .sound { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; } .sound section { display: grid; gap: 11px; align-content: start; } .noises { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .noises button:not(.icon-btn) { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; overflow: hidden; } .noises span { display: flex; min-width: 0; }
 .track em { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1.5px; border-radius: 9px; background: var(--ink); pointer-events: none; }
 .time-tools { display: flex; align-items: center; gap: 12px; } .secs { display: flex; align-items: center; gap: 5px; } .secs input { width: 58px; }
 

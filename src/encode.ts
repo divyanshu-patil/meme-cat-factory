@@ -1,4 +1,5 @@
 // GIF and MP4 writers. The MP4 one wraps the browser's own H.264 encoder in a small container.
+import { type Channels, RATE } from './audio.ts';
 import type { Pixels } from './pixels.ts';
 const { max, min, round, floor } = Math;
 
@@ -73,25 +74,56 @@ const u8 = (...b: number[]) => b, u16 = (n: number) => [(n >> 8) & 255, n & 255]
 const text = (s: string) => [...s].map((c) => c.charCodeAt(0)), zeros = (n: number) => new Array<number>(n).fill(0);
 const atom = (type: string, ...kids: ArrayLike<number>[]) => { const size = 8 + kids.reduce((s, k) => s + k.length, 0), b = new Uint8Array(size); b.set(u32(size)); b.set(text(type), 4); let o = 8; for (const k of kids) { b.set(k, o); o += k.length; } return b; };
 export interface Sample { data: Uint8Array; key: boolean }
-/** A plain, fast-start H.264 MP4: constant frame rate, no B-frames, one track. */
-export function mp4(samples: Sample[], w: number, h: number, fps: number, avcC: Uint8Array): Uint8Array {
+/** AAC packets of 1024 samples each. `config` is the decoder's own description of them, `lead` how many samples of silence the encoder put in front. */
+export interface Track { packets: Uint8Array[]; rate: number; config: Uint8Array; lead: number; length: number }
+/** A plain, fast-start H.264 MP4: constant frame rate, no B-frames, and a stereo AAC track when there is sound. */
+export function mp4(samples: Sample[], w: number, h: number, fps: number, avcC: Uint8Array, audio?: Track): Uint8Array {
   const scale = fps * 512, tick = 512, dur = samples.length * tick, matrix = [...u32(0x10000), ...zeros(12), ...u32(0x10000), ...zeros(12), ...u32(0x40000000)];
   const ftyp = atom('ftyp', text('isom'), u32(512), text('isomiso2avc1mp41')), many = (rows: number[][]) => { const f = new Uint8Array(rows.length * (rows[0]?.length ?? 0)); let o = 0; for (const r of rows) { f.set(r, o); o += r.length; } return f; };
+  // picture and sound lie side by side in the order they play, so a player never has to jump around the file
+  const order: [Uint8Array, boolean][] = []; let next = 0; samples.forEach((s, i) => { while (audio && next < audio.packets.length && (next * 1024) / audio.rate <= i / fps) order.push([audio.packets[next++], true]); order.push([s.data, false]); }); while (audio && next < audio.packets.length) order.push([audio.packets[next++], true]);
   const moov = (base: number) => {
-    let at = base; const offsets = samples.map((s) => { const o = at; at += s.data.length; return u32(o); });
+    let at = base; const offsets: number[][] = [], heard: number[][] = []; for (const [s, isSound] of order) { (isSound ? heard : offsets).push(u32(at)); at += s.length; }
     const entry = atom('avc1', zeros(6), u16(1), zeros(16), u16(w), u16(h), u32(0x480000), u32(0x480000), u32(0), u16(1), zeros(32), u16(24), u16(0xffff), atom('avcC', avcC), atom('colr', text('nclx'), u16(1), u16(1), u16(1), u8(0)));
     const stbl = atom('stbl', atom('stsd', u32(0), u32(1), entry), atom('stts', u32(0), u32(1), u32(samples.length), u32(tick)), atom('stss', u32(0), u32(samples.filter((s) => s.key).length), many(samples.flatMap((s, i) => (s.key ? [u32(i + 1)] : [])))), atom('stsc', u32(0), u32(1), u32(1), u32(1), u32(1)), atom('stsz', u32(0), u32(0), u32(samples.length), many(samples.map((s) => u32(s.data.length)))), atom('stco', u32(0), u32(samples.length), many(offsets)));
     const minf = atom('minf', atom('vmhd', u32(1), zeros(8)), atom('dinf', atom('dref', u32(0), u32(1), atom('url ', u32(1)))), stbl);
     const mdia = atom('mdia', atom('mdhd', u32(0), u32(0), u32(0), u32(scale), u32(dur), u16(0x55c4), u16(0)), atom('hdlr', u32(0), u32(0), text('vide'), zeros(12), text('Video\0')), minf);
-    return atom('moov', atom('mvhd', u32(0), u32(0), u32(0), u32(scale), u32(dur), u32(0x10000), u16(0x100), zeros(10), matrix, zeros(24), u32(2)), atom('trak', atom('tkhd', u32(3), u32(0), u32(0), u32(1), u32(0), u32(dur), zeros(8), u16(0), u16(0), u16(0), u16(0), matrix, u32(w << 16), u32(h << 16)), mdia));
+    let sound: Uint8Array | undefined; if (audio) {
+      const n = audio.packets.length, desc = (tag: number, ...b: ArrayLike<number>[]) => { const len = b.reduce((s, x) => s + x.length, 0), out = [tag, len]; for (const x of b) out.push(...Array.from(x)); return out; }; // every descriptor here is far shorter than 128 bytes
+      const esds = atom('esds', u32(0), desc(3, u16(2), u8(0), desc(4, u8(0x40, 0x15, 0, 0, 0), u32(128_000), u32(128_000), desc(5, audio.config)), desc(6, u8(2)))), mp4a = atom('mp4a', zeros(6), u16(1), zeros(8), u16(2), u16(16), u32(0), u32(audio.rate << 16), esds);
+      const table = atom('stbl', atom('stsd', u32(0), u32(1), mp4a), atom('stts', u32(0), u32(1), u32(n), u32(1024)), atom('stsc', u32(0), u32(1), u32(1), u32(1), u32(1)), atom('stsz', u32(0), u32(0), u32(n), many(audio.packets.map((p) => u32(p.length)))), atom('stco', u32(0), u32(n), many(heard))), secs = u32(round((audio.length / audio.rate) * scale));
+      sound = atom('trak', atom('tkhd', u32(3), u32(0), u32(0), u32(2), u32(0), secs, zeros(8), u16(0), u16(0), u16(0x100), u16(0), matrix, u32(0), u32(0)), atom('edts', atom('elst', u32(0), u32(1), secs, u32(audio.lead), u32(0x10000))), atom('mdia', atom('mdhd', u32(0), u32(0), u32(0), u32(audio.rate), u32(n * 1024), u16(0x55c4), u16(0)), atom('hdlr', u32(0), u32(0), text('soun'), zeros(12), text('Sound\0')), atom('minf', atom('smhd', u32(0), u32(0)), atom('dinf', atom('dref', u32(0), u32(1), atom('url ', u32(1)))), table)));
+    }
+    return atom('moov', atom('mvhd', u32(0), u32(0), u32(0), u32(scale), u32(dur), u32(0x10000), u16(0x100), zeros(10), matrix, zeros(24), u32(audio ? 3 : 2)), atom('trak', atom('tkhd', u32(3), u32(0), u32(0), u32(1), u32(0), u32(dur), zeros(8), u16(0), u16(0), u16(0), u16(0), matrix, u32(w << 16), u32(h << 16)), mdia), ...(sound ? [sound] : []));
   };
-  const head = ftyp.length + moov(0).length + 8, m = moov(head), body = samples.reduce((s, x) => s + x.data.length, 0), out = new Uint8Array(head + body);
-  out.set(ftyp); out.set(m, ftyp.length); out.set(u32(8 + body), head - 8); out.set(text('mdat'), head - 4); let o = head; for (const s of samples) { out.set(s.data, o); o += s.data.length; } return out;
+  const head = ftyp.length + moov(0).length + 8, m = moov(head), body = order.reduce((s, [x]) => s + x.length, 0), out = new Uint8Array(head + body);
+  out.set(ftyp); out.set(m, ftyp.length); out.set(u32(8 + body), head - 8); out.set(text('mdat'), head - 4); let o = head; for (const [s] of order) { out.set(s, o); o += s.length; } return out;
 }
 export const bitrate = (w: number, h: number, fps: number) => round(w * h * fps * 0.14 + 400_000);
 
 export type Progress = (done: number) => void;
-export interface Reel { w: number; h: number; fps: number; frames: number; /** how long each picture of a GIF shows, when they differ, in hundredths of a second */ delays?: number[]; draw: (i: number) => OffscreenCanvas }
+export interface Reel { w: number; h: number; fps: number; frames: number; /** how long each picture of a GIF shows, when they differ, in hundredths of a second */ delays?: number[]; draw: (i: number) => OffscreenCanvas; sound?: Channels }
+/** Packs sound as AAC, or gives nothing where the browser can't. */
+async function aac(ch: Channels, secs: number): Promise<Track | undefined> {
+  if (!(await carriesSound('mp4'))) return undefined; const t = await packets(ch); if (!t) return undefined;
+  lead ??= await measureLead().catch(() => 0); return { packets: t.packets, rate: RATE, config: t.config, lead, length: min(round(secs * RATE), t.packets.length * 1024 - lead) };
+}
+let lead: number | undefined;
+/** Every AAC encoder puts some silence in front, and how much differs between browsers. Sends a click through and sees where it comes out. */
+async function measureLead(): Promise<number> {
+  const click = new Float32Array(9600), at = 4800; click[at] = 1; const t = await packets([click, click]); if (!t || typeof AudioDecoder === 'undefined') return 0; let base = 0, top = 0, where = at;
+  const dec = new AudioDecoder({ error: () => {}, output: (a) => { const d = new Float32Array(a.numberOfFrames); a.copyTo(d, { planeIndex: 0, format: 'f32-planar' }); d.forEach((v, i) => { if (Math.abs(v) > top) { top = Math.abs(v); where = base + i; } }); base += d.length; a.close(); } });
+  dec.configure({ codec: AAC.codec, sampleRate: RATE, numberOfChannels: 2, description: t.config }); t.packets.forEach((data, i) => dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: round((i * 1024e6) / RATE), data }))); await dec.flush(); dec.close(); return max(0, where - at);
+}
+async function packets(ch: Channels): Promise<{ packets: Uint8Array[]; config: Uint8Array } | undefined> {
+  const packets: Uint8Array[] = [], n = ch[0].length; let config: Uint8Array | undefined, failure: Error | undefined;
+  const enc = new AudioEncoder({ error: (e) => (failure = e), output: (c, meta) => { const d = new Uint8Array(c.byteLength); c.copyTo(d); packets.push(d); const x = meta?.decoderConfig?.description; if (x && !config) config = new Uint8Array(ArrayBuffer.isView(x) ? x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength) : x.slice(0)); } });
+  enc.configure(AAC); for (let i = 0; i < n && !failure; i += 9600) { const len = min(9600, n - i), d = new Float32Array(len * 2); d.set(ch[0].subarray(i, i + len)); d.set(ch[1].subarray(i, i + len), len); const a = new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: len, numberOfChannels: 2, timestamp: round((i * 1e6) / RATE), data: d }); enc.encode(a); a.close(); }
+  if (!failure) await enc.flush(); if (failure) throw failure; enc.close(); return config && packets.length ? { packets, config } : undefined;
+}
+const AAC: AudioEncoderConfig = { codec: 'mp4a.40.2', sampleRate: RATE, numberOfChannels: 2, bitrate: 128_000 };
+/** Whether a video file of this kind can carry sound in this browser. */
+export const carriesSound = async (format: string) => format === 'webm' || (format === 'mp4' && typeof AudioEncoder !== 'undefined' && !!(await AudioEncoder.isConfigSupported(AAC).catch(() => null))?.supported);
 const breathe = () => new Promise((r) => setTimeout(r));
 
 export async function encodeMp4(r: Reel, tell: Progress, stop: AbortSignal): Promise<Blob> {
@@ -107,7 +139,7 @@ export async function encodeMp4(r: Reel, tell: Progress, stop: AbortSignal): Pro
     do await breathe(); while (enc.encodeQueueSize > 4);
   }
   if (!failure) await enc.flush(); if (failure || !avcC) throw failure ?? new Error('The video encoder returned nothing. Try 720p.');
-  enc.close(); return new Blob([mp4(samples, r.w, r.h, r.fps, avcC) as BlobPart], { type: 'video/mp4' });
+  enc.close(); return new Blob([mp4(samples, r.w, r.h, r.fps, avcC, r.sound && (await aac(r.sound, r.frames / r.fps))) as BlobPart], { type: 'video/mp4' });
 }
 export async function encodeGif(r: Reel, clear: boolean, loop: boolean, tell: Progress, stop: AbortSignal): Promise<Blob> {
   const grab = (i: number) => r.draw(i).getContext('2d')!.getImageData(0, 0, r.w, r.h), n = min(6, r.frames);
@@ -115,11 +147,13 @@ export async function encodeGif(r: Reel, clear: boolean, loop: boolean, tell: Pr
   for (let i = 0; i < r.frames; i++) { if (stop.aborted) throw stop.reason; g.frame(grab(i), delays[i]); tell((i + 1) / r.frames); await breathe(); }
   return g.finish();
 }
-export const webmType = () => (typeof MediaRecorder === 'undefined' ? undefined : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8'].find((t) => MediaRecorder.isTypeSupported(t)));
+export const webmType = (sound = false) => (typeof MediaRecorder === 'undefined' ? undefined : ['vp9', 'vp8'].map((v) => `video/webm;codecs=${v}${sound ? ',opus' : ''}`).find((t) => MediaRecorder.isTypeSupported(t)));
 /** WebM keeps transparency, but the browser only records it in real time. */
 export async function encodeWebm(r: Reel, tell: Progress, stop: AbortSignal): Promise<Blob> {
-  const c = document.createElement('canvas'); c.width = r.w; c.height = r.h; const x = c.getContext('2d')!, stream = c.captureStream(0), track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack, rec = new MediaRecorder(stream, { mimeType: webmType(), videoBitsPerSecond: bitrate(r.w, r.h, r.fps) }), got: Blob[] = [];
-  rec.ondataavailable = (e) => got.push(e.data); const done = new Promise((ok) => (rec.onstop = ok)); rec.start(); const t0 = performance.now();
-  for (let i = 0; i < r.frames; i++) { if (stop.aborted) { rec.stop(); throw stop.reason; } x.clearRect(0, 0, r.w, r.h); x.drawImage(r.draw(i), 0, 0); track.requestFrame(); tell((i + 1) / r.frames); await new Promise((ok) => setTimeout(ok, max(0, t0 + ((i + 1) * 1000) / r.fps - performance.now()))); }
-  rec.stop(); await done; return new Blob(got, { type: 'video/webm' });
+  const c = document.createElement('canvas'); c.width = r.w; c.height = r.h; const x = c.getContext('2d')!, stream = c.captureStream(0), track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+  let audio: AudioContext | undefined, play: AudioBufferSourceNode | undefined; if (r.sound) { audio = new AudioContext({ sampleRate: RATE }); await audio.resume(); const out = audio.createMediaStreamDestination(), b = audio.createBuffer(2, r.sound[0].length, RATE); r.sound.forEach((ch, i) => b.copyToChannel(ch, i)); play = audio.createBufferSource(); play.buffer = b; play.connect(out); stream.addTrack(out.stream.getAudioTracks()[0]); }
+  const rec = new MediaRecorder(stream, { mimeType: webmType(!!r.sound), videoBitsPerSecond: bitrate(r.w, r.h, r.fps) }), got: Blob[] = [];
+  rec.ondataavailable = (e) => got.push(e.data); const done = new Promise((ok) => (rec.onstop = ok)); rec.start(); play?.start(); const t0 = performance.now();
+  for (let i = 0; i < r.frames; i++) { if (stop.aborted) { rec.stop(); void audio?.close(); throw stop.reason; } x.clearRect(0, 0, r.w, r.h); x.drawImage(r.draw(i), 0, 0); track.requestFrame(); tell((i + 1) / r.frames); await new Promise((ok) => setTimeout(ok, max(0, t0 + ((i + 1) * 1000) / r.fps - performance.now()))); }
+  rec.stop(); await done; void audio?.close(); return new Blob(got, { type: 'video/webm' });
 }

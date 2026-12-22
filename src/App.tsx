@@ -12,11 +12,13 @@ import { MotionBar, addKey } from './ui/MotionBar.tsx';
 import { PackDialog } from './ui/PackDialog.tsx';
 import { type RetouchTool, Retouch } from './ui/Retouch.tsx';
 import { Shelf } from './ui/Shelf.tsx';
+import { SoundDialog } from './ui/SoundDialog.tsx';
 import { Stage, camera, setGuides } from './ui/Stage.tsx';
 import { Thumb } from './ui/Thumb.tsx';
 import { type Sel, ctxOf, drawFinal, FULL } from './render.ts';
+import { follow, watchSound } from './sound.ts';
 
-type Open = { kind: 'export' } | { kind: 'keys' } | { kind: 'projects' } | { kind: 'preview' } | { kind: 'pack'; pack?: string; head?: boolean } | { kind: 'retouch'; tool: RetouchTool; /** what it was opened on; moving a cut-out to its own layer changes the selection */ sel: Sel | null };
+type Open = { kind: 'export' } | { kind: 'keys' } | { kind: 'projects' } | { kind: 'preview' } | { kind: 'sound' } | { kind: 'pack'; pack?: string; head?: boolean } | { kind: 'retouch'; tool: RetouchTool; /** what it was opened on; moving a cut-out to its own layer changes the selection */ sel: Sel | null };
 const SIZES: [string, number, number][] = [['Square', 1080, 1080], ['Portrait 4:5', 1080, 1350], ['Story 9:16', 1080, 1920], ['Landscape 16:9', 1920, 1080]];
 
 /** Changes the canvas and keeps everything centred on it. */
@@ -39,6 +41,7 @@ export function App() {
   const retouch = (tool: RetouchTool) => { set({ playing: false }); setDialog({ kind: 'retouch', tool, sel: aim(get().project, get().sel) }); }, importArt = (o: { pack?: string; head?: boolean }) => setDialog({ kind: 'pack', ...o });
   const toggleGuides = () => { setGuides(!guides); showGuides(!guides); }, picture = () => guard(pickFiles('image/*', true).then(async (f) => { for (const x of f) await addPicture(x, x.name); }));
 
+  useEffect(watchSound, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (!document.querySelector('dialog[open]')) press(e, table.current); };
     const click = (e: MouseEvent) => { if (e.detail) (e.target as HTMLElement).closest('button')?.blur(); }; // a button clicked with the mouse shouldn't keep Space and Enter to itself
@@ -54,7 +57,7 @@ export function App() {
   const paint: Tool[] = [
     ['lasso', 'Cut out', () => retouch('lasso'), 'L'], ['brush', 'Brush', () => retouch('brush'), 'B'], ['fur', 'Fur', () => retouch('fur'), 'F'], ['eraser', 'Erase', () => retouch('eraser'), 'E'], ['clone', 'Clone', () => retouch('clone'), 'S'], ['smudge', 'Smudge', () => retouch('smudge'), 'D'], ['liquify', 'Liquify', () => retouch('liquify'), 'Y'], ['warp', 'Warp', () => retouch('warp'), 'Q'], ['tone', 'Colour', () => retouch('adjust'), 'C'],
   ];
-  const rows = (l: Tool[]) => l.map(([, name, run, key]): Row => [key, name, run]), toExport = () => { set({ playing: false }); setDialog({ kind: 'export' }); };
+  const rows = (l: Tool[]) => l.map(([, name, run, key]): Row => [key, name, run]), toExport = () => { set({ playing: false }); setDialog({ kind: 'export' }); }, toSound = () => setDialog({ kind: 'sound' });
   const library = () => pane({ open: !panes.open }), search = () => { pane({ open: true }); setTimeout(() => document.querySelector<HTMLInputElement>('.search input')?.focus()); };
   const table = useRef<Group[]>([]); table.current = [
     ['Add', rows(create)], ['Retouch', rows(paint)],
@@ -67,7 +70,7 @@ export function App() {
       ['ArrowLeft', 'Nudge', () => nudge(-1, 0), '← ↑ ↓ →'], ['ArrowRight', '', () => nudge(1, 0)], ['ArrowUp', '', () => nudge(0, -1)], ['ArrowDown', '', () => nudge(0, 1)], ['Shift+ArrowLeft', 'Nudge further', () => nudge(-10, 0), show('Shift+') + ' ← ↑ ↓ →'], ['Shift+ArrowRight', '', () => nudge(10, 0)], ['Shift+ArrowUp', '', () => nudge(0, -10)], ['Shift+ArrowDown', '', () => nudge(0, 10)],
       ['H', 'Hide or show', () => { const { sel: s } = get(); if (s) flag(s, 'hidden'); }], ['Shift+H', 'Flip', () => onLayer(flip, true)], ['Shift+L', 'Lock or unlock', () => { const { sel: s } = get(); if (s) flag(s, 'locked'); }]]],
     ['View', [['+ =', 'Zoom in', () => camera.zoom(1.25)], ['-', 'Zoom out', () => camera.zoom(1 / 1.25)], ['0', 'Fit to window', () => camera.fit()], ['1', 'Actual size', () => camera.actual()], ['', 'Move around', undefined, 'Hold Space and drag'], ['G', 'Guides', toggleGuides], ['\\', 'Open or close the library', library], ['/', 'Search the library', search]]],
-    ['Meme', [['Mod+Enter', 'Preview', () => setDialog({ kind: 'preview' })], ['Mod+E', 'Export', toExport], ['Mod+O', 'Your memes', () => setDialog({ kind: 'projects' })], ['Mod+S', 'Save now', () => guard(saveNow().then(() => say('Saved')))], ['', 'Play or pause', undefined, 'Space'], ['K', 'Add a keyframe', addKey], ['X', 'Change the face or words from here on', changeSel], ['N', 'Duplicate as the next frame', addFrame], ['.', 'Next frame', () => stepFrame(1)], [',', 'Frame before', () => stepFrame(-1)], ['?', 'This list', () => setDialog({ kind: 'keys' })]]],
+    ['Meme', [['Mod+Enter', 'Preview', () => setDialog({ kind: 'preview' })], ['Mod+E', 'Export', toExport], ['Mod+O', 'Your memes', () => setDialog({ kind: 'projects' })], ['Mod+S', 'Save now', () => guard(saveNow().then(() => say('Saved')))], ['', 'Play or pause', undefined, 'Space'], ['M', 'Sound', () => { if (!project.animated && !project.filmed) { say('Sound is for videos. Switch to Animated or Frames first.'); return; } toSound(); }], ['K', 'Add a keyframe', addKey], ['X', 'Change the face or words from here on', changeSel], ['N', 'Duplicate as the next frame', addFrame], ['.', 'Next frame', () => stepFrame(1)], [',', 'Frame before', () => stepFrame(-1)], ['?', 'This list', () => setDialog({ kind: 'keys' })]]],
   ];
   return (
     <div className={`app${project.animated || project.filmed ? ' animated' : ''}`} style={{ '--shelf': `${panes.open ? panes.shelf : 0}px`, '--inspector': `${panes.inspector}px` } as React.CSSProperties}>
@@ -92,9 +95,10 @@ export function App() {
       </main>
       <Splitter label="Drag to resize the settings" grow="left" size={panes.inspector} min={230} max={560} onSize={(inspector) => pane({ inspector })} />
       <Inspector onImport={importArt} retouch={retouch} layers={panes.layers} onLayers={(layers) => pane({ layers })} />
-      {project.animated && <MotionBar />}
-      {project.filmed && <Frames />}
-      {dialog?.kind === 'export' && <ExportDialog onClose={close} />}
+      {project.animated && <MotionBar onSound={toSound} />}
+      {project.filmed && <Frames onSound={toSound} />}
+      {dialog?.kind === 'export' && <ExportDialog onClose={close} onSound={toSound} />}
+      {dialog?.kind === 'sound' && <SoundDialog onClose={close} />}
       {dialog?.kind === 'projects' && <Projects onClose={close} />}
       {dialog?.kind === 'keys' && <Shortcuts groups={table.current} onClose={close} />}
       {dialog?.kind === 'preview' && <Preview onClose={close} />}
@@ -118,6 +122,6 @@ function Projects({ onClose }: { onClose: () => void }) {
 /** The finished meme alone, playing if it moves. */
 function Preview({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null), art = useArt(), p = useEditor((s) => s.project);
-  useEffect(() => { let raf = 0; const c = ref.current!, t0 = performance.now(), x = ctxOf(c), draw = () => { const s = (performance.now() - t0) / 1000, end = lengthOf(p), t = p.loop ? s % end : Math.min(s, end), moves = p.animated || p.filmed; x.clearRect(0, 0, p.w, p.h); drawFinal(x, p, { t, res: FULL, still: !moves }, p.w, p.h); if (moves) raf = requestAnimationFrame(draw); }; draw(); return () => cancelAnimationFrame(raf); }, [p, art]);
+  useEffect(() => { let raf = 0; const hear = follow(), c = ref.current!, t0 = performance.now(), x = ctxOf(c), draw = () => { const s = (performance.now() - t0) / 1000, end = lengthOf(p), t = p.loop ? s % end : Math.min(s, end), moves = p.animated || p.filmed; x.clearRect(0, 0, p.w, p.h); drawFinal(x, p, { t, res: FULL, still: !moves }, p.w, p.h); if (moves) { hear(p, p.loop || s < end ? t : null); raf = requestAnimationFrame(draw); } }; draw(); return () => { hear(p, null); cancelAnimationFrame(raf); }; }, [p, art]);
   return <Dialog title="Preview" onClose={onClose}><canvas ref={ref} width={p.w} height={p.h} className={`preview${p.bg.type === 'none' ? ' checks' : ''}`} /></Dialog>;
 }

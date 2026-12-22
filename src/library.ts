@@ -4,7 +4,7 @@ import { type Cut, BASES, REAL, UP, cutOfArt, isReal, realPart, upright } from '
 import { type Cat, type Item, type Pose, type Project, canvases, catName, upgrade } from './scene.ts';
 import { alphaMask, bounds } from './pixels.ts';
 
-export interface Asset { id: string; name: string; kind: 'prop' | 'sheet' | 'part' | 'paint' | 'photo'; blob: Blob }
+export interface Asset { id: string; name: string; kind: 'prop' | 'sheet' | 'part' | 'paint' | 'photo' | 'sound' | 'font'; blob: Blob }
 export type HeadArt = Face | 'blink' | 'meow';
 /** One cut-out piece of an imported cat. px/py: joint inside the picture. ax/ay: joint on the body. size: canvas units per pixel. */
 export interface PackPart { id: string; slot: Slot; view: View; face?: HeadArt; asset: string; px: number; py: number; ax: number; ay: number; size: number; sheet: string; rect: [number, number, number, number]; label?: number; turn?: number }
@@ -48,6 +48,8 @@ const uid = () => crypto.randomUUID().slice(0, 13);
 export async function addAsset(blob: Blob, name: string, kind: Asset['kind'], id = uid()) {
   const a: Asset = { id, name, kind, blob }; images.set(id, await decode(blob)); lib.assets.set(id, a); await put('asset:' + id, a); artChanged(); return a;
 }
+/** Keeps a file that isn't a picture. */
+export async function addFile(blob: Blob, name: string, kind: 'sound' | 'font', id = kind + '-' + uid()) { const a: Asset = { id, name, kind, blob }; lib.assets.set(id, a); await put('asset:' + id, a); artChanged(); return a; }
 export const removeAsset = async (id: string) => { lib.assets.delete(id); images.delete(id); await del('asset:' + id); artChanged(); };
 export const savePack = async (p: Pack) => { lib.packs.set(p.id, p); if (p.base) BASES.set(p.id, p.base); await put('pack:' + p.id, p); artChanged(); };
 export const removePack = async (id: string) => { lib.packs.delete(id); await del('pack:' + id); artChanged(); };
@@ -130,9 +132,13 @@ export async function unbundle(file: Blob): Promise<Project> {
   let b: Bundle; try { b = JSON.parse(await file.text()); } catch { throw new Error('That file is not a Meme Cat Factory project.'); }
   const p = b?.project, num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   if (b?.format !== 'meme-cat-factory' || !p || !Array.isArray(p.items) || !num(p.w) || !num(p.h) || p.w > 4096 || p.h > 4096 || p.w < 1 || p.h < 1 || !num(p.duration) || !p.bg || !p.shadow) throw new Error('That file is not a Meme Cat Factory project.');
+  if (p.sound && !(typeof p.sound.id === 'string' && [p.sound.at, p.sound.from, p.sound.gain].every(num))) delete p.sound;
   if (p.frames && (!Array.isArray(p.frames) || !p.frames.every((f) => typeof f?.id === 'string' && num(f.secs) && f.secs > 0 && Array.isArray(f.items) && f.bg))) throw new Error('This project file is damaged: some of its frames can’t be read.');
   if (!p.items.concat(p.frames?.flatMap((f) => f.items) ?? []).every((i: Item) => ['cat', 'prop', 'text', 'shape', 'lowres'].includes(i?.type) && typeof i.id === 'string' && [i.x, i.y, i.rot, i.sx, i.sy, ...(i.type === 'lowres' ? [i.detail, i.jpeg, i.fry, i.colors, i.noise, i.blur ?? 1] : [])].every(num) && (!i.changes || (Array.isArray(i.changes) && i.changes.every((c) => num(c?.t)))) && (i.type !== 'cat' || (Array.isArray(i.parts) && i.view in VIEWS)))) throw new Error('This project file is damaged: some of its objects can’t be read.');
-  for (const a of b.assets ?? []) if (!lib.assets.has(a.id) && /^data:image\/(png|jpeg|webp|gif);base64,/.test(a.data)) await addAsset(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
+  for (const a of b.assets ?? []) if (!lib.assets.has(a.id)) {
+    if (/^data:image\/(png|jpeg|webp|gif);base64,/.test(a.data)) await addAsset(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
+    else if ((a.kind === 'sound' || a.kind === 'font') && /^data:((audio|video|font|application)\/[\w.+-]+)?;base64,/.test(a.data)) await addFile(await (await fetch(a.data)).blob(), String(a.name), a.kind, a.id);
+  }
   for (const k of b.packs ?? []) if (!lib.packs.has(k.id) && Array.isArray(k.parts)) await savePack(k);
   return upgrade(p);
 }
