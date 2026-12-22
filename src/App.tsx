@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { addPicture, arrange, duplicate, edit, get, guard, itemOf, move, open, redo, remove, say, saveNow, set, shown, undo, unsaved, useEditor, useArt } from './editor.ts';
+import { addFx, addPicture, arrange, duplicate, edit, get, guard, move, open, redo, remove, say, saveNow, set, shown, undo, unsaved, useEditor, useArt } from './editor.ts';
 import { bundle, listProjects, removeProject, unbundle } from './library.ts';
-import { type Project, TEMPLATES, TEXT_STYLES, clampSize, makeShape, makeText, uid } from './scene.ts';
-import { Dialog, Icon, IconButton, type IconName, download, pickFiles } from './ui/bits.tsx';
+import { type Project, TEXT_STYLES, blankProject, clampSize, makeShape, makeText, uid } from './scene.ts';
+import { Dialog, Icon, IconButton, type IconName, Splitter, download, pickFiles } from './ui/bits.tsx';
 import { ExportDialog, slug } from './ui/ExportDialog.tsx';
 import { Inspector } from './ui/Inspector.tsx';
 import { MotionBar } from './ui/MotionBar.tsx';
@@ -23,6 +23,7 @@ const drop = (item: Project['items'][number]) => { edit((p) => p.items.push(item
 export function App() {
   const project = useEditor((s) => s.project), can = useEditor((s) => (s.past.length ? 1 : 0) + (s.future.length ? 2 : 0)), saved = useEditor((s) => s.saved), note = useEditor((s) => s.note), sel = useEditor((s) => s.sel);
   const [dialog, setDialog] = useState<Open | null>(null), [guides, showGuides] = useState(false), close = useCallback(() => setDialog(null), []), preset = SIZES.find(([, w, h]) => w === project.w && h === project.h);
+  const [panes, setPanes] = useState(() => ({ shelf: 296, inspector: 292, layers: Math.round(innerHeight * 0.36), open: true, ...JSON.parse(localStorage.getItem('panes') ?? '{}') as object })), pane = (p: Partial<typeof panes>) => setPanes((s) => { const n = { ...s, ...p }; localStorage.setItem('panes', JSON.stringify(n)); return n; });
   const retouch = (tool: RetouchTool) => { set({ playing: false }); setDialog({ kind: 'retouch', tool }); }, importArt = (o: { pack?: string; head?: boolean }) => setDialog({ kind: 'pack', ...o });
   const toggleGuides = () => { setGuides(!guides); showGuides(!guides); }, picture = () => guard(pickFiles('image/*', true).then(async (f) => { for (const x of f) await addPicture(x, x.name); }));
 
@@ -42,30 +43,33 @@ export function App() {
     addEventListener('keydown', key); addEventListener('paste', paste); addEventListener('beforeunload', leave); return () => { removeEventListener('keydown', key); removeEventListener('paste', paste); removeEventListener('beforeunload', leave); };
   }, []);
 
-  const mid = { x: project.w / 2, y: project.h / 2 }, item = itemOf(project, sel);
+  const mid = { x: project.w / 2, y: project.h / 2 };
   const rail: ([IconName, string, () => void] | null)[] = [
-    ['text', 'Text', () => drop(makeText('type something', { x: mid.x, y: project.h * 0.1, wrap: Math.round(project.w * 0.92), ...TEXT_STYLES['Classic meme'] }))], ['rect', 'Box', () => drop(makeShape('rect', mid))], ['ellipse', 'Oval', () => drop(makeShape('ellipse', mid))], ['bubble', 'Bubble', () => drop(makeShape('bubble', { x: mid.x, y: project.h * 0.2 }))], ['arrow', 'Arrow', () => drop(makeShape('arrow', mid))], ['picture', 'Picture', picture], null,
+    ['text', 'Text', () => drop(makeText('type something', { x: mid.x, y: project.h * 0.1, wrap: Math.round(project.w * 0.92), ...TEXT_STYLES['Classic meme'] }))], ['rect', 'Box', () => drop(makeShape('rect', mid))], ['ellipse', 'Oval', () => drop(makeShape('ellipse', mid))], ['bubble', 'Bubble', () => drop(makeShape('bubble', { x: mid.x, y: project.h * 0.2 }))], ['arrow', 'Arrow', () => drop(makeShape('arrow', mid))], ['picture', 'Picture', picture], ['pixels', 'Low-res', () => addFx(false)], ['blur', 'Blur', () => addFx(true)], null,
     ['lasso', 'Cut out', () => retouch('lasso')], ['brush', 'Brush', () => retouch('brush')], ['fur', 'Fur', () => retouch('fur')], ['eraser', 'Erase', () => retouch('eraser')], ['clone', 'Clone', () => retouch('clone')], ['smudge', 'Smudge', () => retouch('smudge')], ['liquify', 'Liquify', () => retouch('liquify')], ['warp', 'Warp', () => retouch('warp')], ['tone', 'Colour', () => retouch('adjust')],
   ];
   return (
-    <div className={`app${project.animated ? ' animated' : ''}`}>
+    <div className={`app${project.animated ? ' animated' : ''}`} style={{ '--shelf': `${panes.open ? panes.shelf : 0}px`, '--inspector': `${panes.inspector}px` } as React.CSSProperties}>
       <header className="top">
+        <IconButton icon="panel" label={panes.open ? 'Close library' : 'Open library'} on={panes.open} onClick={() => pane({ open: !panes.open })} />
         <h1>Meme Cat Factory</h1>
         <input className="title" aria-label="Meme name" value={project.name} onChange={(e) => edit((p) => { p.name = e.target.value; }, 'name')} />
         <span className={`saved ${saved}`} role="status">{{ saved: 'Saved', saving: 'Saving', failed: 'Not saved: this browser’s storage is full or blocked' }[saved]}</span>
         <span className="gap" />
-        <button type="button" onClick={() => guard(open({ ...TEMPLATES[0].make(), name: 'New meme', animated: false }))}>New</button><button type="button" onClick={() => setDialog({ kind: 'projects' })}>Open</button>
+        <button type="button" onClick={() => guard(open(blankProject()))}>New</button><button type="button" onClick={() => setDialog({ kind: 'projects' })}>Open</button>
         <IconButton icon="undo" label="Undo" disabled={!(can & 1)} onClick={undo} /><IconButton icon="redo" label="Redo" disabled={!(can & 2)} onClick={redo} />
         <label className="field inline"><span className="sr">Canvas size</span><select value={preset ? preset[0] : 'custom'} onChange={(e) => { const s = SIZES.find(([n]) => n === e.target.value); if (s) resize(s[1], s[2]); else { const v = prompt('Canvas size in pixels, width × height', `${project.w} × ${project.h}`)?.match(/(\d+)\D+(\d+)/); if (v) resize(clampSize(+v[1]), clampSize(+v[2])); } }}>{SIZES.map(([n]) => <option key={n}>{n}</option>)}<option value="custom">{preset ? 'Custom size…' : `Custom ${project.w} × ${project.h}`}</option></select></label>
         <div className="switch" role="group" aria-label="Still or animated"><button type="button" aria-pressed={!project.animated} onClick={() => { edit((p) => { p.animated = false; }); set({ playing: false, time: 0 }); }}>Still</button><button type="button" aria-pressed={project.animated} onClick={() => { edit((p) => { p.animated = true; }); set({ playing: !matchMedia('(prefers-reduced-motion: reduce)').matches, time: 0 }); }}>Animated</button></div>
         <button type="button" onClick={() => setDialog({ kind: 'preview' })}>Preview</button><button type="button" className="primary" onClick={() => { set({ playing: false }); setDialog({ kind: 'export' }); }}>Export</button>
       </header>
-      <Shelf onImport={importArt} />
+      <Shelf onImport={importArt} open={panes.open} onClose={() => pane({ open: false })} />
+      {panes.open && <Splitter label="Drag to resize the library" grow="right" size={panes.shelf} min={210} max={560} onSize={(shelf) => pane({ shelf })} />}
       <main className="middle">
-        <nav className="rail" aria-label="Tools">{rail.map((r, i) => (r ? <button key={r[1]} type="button" onClick={r[2]} disabled={i > 6 && !!item && item.type !== 'cat' && item.type !== 'prop'} title={r[1]}><Icon name={r[0]} />{r[1]}</button> : <hr key="gap" />))}</nav>
-        <Stage guides={guides} onGuides={toggleGuides} />
+        <nav className="rail" aria-label="Tools">{rail.map((r, i) => (r ? <button key={r[1]} type="button" onClick={r[2]} title={r[1]}><Icon name={r[0]} />{r[1]}</button> : <hr key="gap" />))}</nav>
+        <Stage guides={guides} onGuides={toggleGuides} onLibrary={panes.open ? undefined : () => pane({ open: true })} />
       </main>
-      <Inspector onImport={importArt} retouch={retouch} />
+      <Splitter label="Drag to resize the settings" grow="left" size={panes.inspector} min={230} max={560} onSize={(inspector) => pane({ inspector })} />
+      <Inspector onImport={importArt} retouch={retouch} layers={panes.layers} onLayers={(layers) => pane({ layers })} />
       {project.animated && <MotionBar />}
       {dialog?.kind === 'export' && <ExportDialog onClose={close} />}
       {dialog?.kind === 'projects' && <Projects onClose={close} />}

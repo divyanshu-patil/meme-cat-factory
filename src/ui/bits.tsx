@@ -1,6 +1,8 @@
 import { type ReactNode, useEffect, useId, useRef } from 'react';
 
 const PATHS = {
+  panel: 'M4 5h16v14H4zM10 5v14',
+  pixels: 'M4 20v-5h5v-5h5V5h6v15z',
   bubble: 'M4 5h16v11h-8l-5 4v-4H4z', arrow: 'M4 19L19 5M10 5h9v9',
   search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20',
   move: 'M5 3l13 8-6 1.5L9 19z', scissors: 'M6 6a2.5 2.5 0 1 0 0 .01M6 18a2.5 2.5 0 1 0 0 .01M8 7.5L20 18M8 16.5L20 6', brush: 'M20 4L10.5 13.5M9 13c-3 0-3 3-3 4s-1 2-2 2c4 2 8 0 8-3 0-2-1-3-3-3z', fur: 'M5 20c0-6 1-10 3-14M10 20c0-7 1-11 4-15M15 20c0-5 1-9 4-12', eraser: 'M14 5l5 5-8 8H7l-3-3zM9 10l5 5', fill: 'M11 4l8 8-7 7-8-8zM19 15c2 3 1 5 0 5s-2-2 0-5M5 11h13',
@@ -14,6 +16,14 @@ export const Icon = ({ name, fill }: { name: IconName; fill?: boolean }) => <svg
 
 export function IconButton({ icon, label, on, fill, ...rest }: { icon: IconName; label: string; on?: boolean; fill?: boolean } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" className="icon-btn" title={label} aria-label={label} aria-pressed={on} {...rest}><Icon name={icon} fill={fill} /></button>;
+}
+
+/** A panel edge to drag, or to move with the arrow keys. `grow` is the direction that makes the panel bigger. */
+export function Splitter({ label, grow, size, min, max, onSize }: { label: string; grow: 'right' | 'left' | 'up'; size: number; min: number; max: number; onSize: (n: number) => void }) {
+  const from = useRef<{ at: number; size: number } | null>(null), tall = grow === 'up', sign = grow === 'right' ? 1 : -1, to = (n: number) => onSize(Math.round(Math.min(max, Math.max(min, n)))), at = (e: React.PointerEvent) => (tall ? e.clientY : e.clientX), end = () => { from.current = null; };
+  return <div className={`splitter ${grow}`} role="separator" tabIndex={0} title={label} aria-label={label} aria-orientation={tall ? 'horizontal' : 'vertical'} aria-valuenow={size} aria-valuemin={min} aria-valuemax={max}
+    onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); from.current = { at: at(e), size }; }} onPointerMove={(e) => { if (from.current) to(from.current.size + (at(e) - from.current.at) * sign); }} onPointerUp={end} onPointerCancel={end}
+    onKeyDown={(e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(size + d * sign * 16); } }} />;
 }
 
 interface SliderProps { label: string; value: number; min: number; max: number; step?: number; neutral?: number; show?: (v: number) => string; onChange: (v: number) => void; onDone?: () => void; disabled?: boolean }

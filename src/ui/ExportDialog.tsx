@@ -5,7 +5,7 @@ import { characters } from '../library.ts';
 import { FULL, ctxOf, drawFinal, settle } from '../render.ts';
 import { type Project, POSES } from '../scene.ts';
 import { Choice, Color, Dialog, Slider, download } from './bits.tsx';
-import { LowRes } from './Inspector.tsx';
+import { LowResLayer } from './Inspector.tsx';
 
 type Format = 'png' | 'jpg' | 'gif' | 'mp4' | 'webm';
 const SIZES: [number, string][] = [[2160, 'Double'], [1080, 'Full'], [720, '720'], [480, '480'], [240, 'Tiny'], [128, 'Emoji']];
@@ -59,7 +59,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           {moving && <Choice label="Frames per second" value={fps} options={[[12, '12'], [24, '24'], [30, '30']]} onChange={setFps} />}
           {format === 'jpg' && <Slider label="JPG quality" value={quality} min={0.01} max={1} onChange={setQuality} />}
           {solid && <Color label={`${format.toUpperCase()} can’t be transparent, so fill with`} value={matte} onChange={setMatte} />}
-          <LowRes project={project} />
+          <LowResLayer project={project} />
           {moving && !project.items.some((i) => i.motions?.length || i.keys?.length || (i.type === 'cat' && i.parts.some((q) => q.keys))) && <p className="note">Nothing moves in this scene yet. Add a motion first, or export a PNG.</p>}
           {progress !== null ? <div className="row"><progress value={progress} max={1} aria-label="Export progress" /><button type="button" onClick={() => stop.current?.abort(new DOMException('Cancelled', 'AbortError'))}>Cancel</button></div>
             : <div className="row"><button type="button" className="primary" onClick={() => { endEdit(); void run(); }}>Export {format.toUpperCase()}</button>{!moving && <button type="button" onClick={copy}>Copy picture</button>}</div>}

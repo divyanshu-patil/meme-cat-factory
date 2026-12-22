@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { propById } from '../art/props.ts';
-import { addPicture, addProp, edit, endEdit, get, guard, itemOf, moment, move, partOf, set, shown, target, useArt, useEditor, watch } from '../editor.ts';
-import { lib, onArt } from '../library.ts';
+import { addPicture, addProp, edit, endEdit, get, guard, itemOf, moment, move, open, partOf, set, shown, target, useArt, useEditor, watch } from '../editor.ts';
+import { lib, listProjects, onArt } from '../library.ts';
 import { type Box, type Sel, ctxOf, drawFinal, outline, parentFrame, pick } from '../render.ts';
-import { type Mat, type Xf, SLOT_NAMES, at, inv, isLimb, makeProp, mat, mul } from '../scene.ts';
+import { type Mat, type Project, type Xf, SLOT_NAMES, at, inv, isLimb, makeProp, mat, mul } from '../scene.ts';
 import { IconButton } from './bits.tsx';
+import { drill } from './Parts.tsx';
 const { PI, abs, atan2, hypot, max, min, round } = Math;
 
 interface Camera { z: number; x: number; y: number }
 type Grip = 'scale' | 'wide' | 'tall' | 'rotate';
-interface Drag { sel: Sel; kind: 'move' | 'limb' | Grip | 'pan'; p0: [number, number]; screen: [number, number]; frame: Mat; from: Xf; pivot: [number, number]; box?: Box; m?: Mat; cam: Camera; moved: boolean; tag: string }
+interface Drag { sel: Sel; kind: 'move' | 'limb' | Grip | 'pan'; p0: [number, number]; screen: [number, number]; frame: Mat; from: Xf; pivot: [number, number]; box?: Box; m?: Mat; cam: Camera; moved: boolean; tag: string; /** what a click without a drag picks up */ inner?: Sel }
 const SAFE = 0.06;
 
-export function Stage({ guides, onGuides }: { guides: boolean; onGuides: () => void }) {
+export function Stage({ guides, onGuides, onLibrary }: { guides: boolean; onGuides: () => void; /** set while the library is closed */ onLibrary?: () => void }) {
   const wrap = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), drag = useRef<Drag | null>(null), space = useRef(false), fitted = useRef(true);
   const [cam, setCam] = useState<Camera>({ z: 0.5, x: 0, y: 0 }), camRef = useRef(cam); camRef.current = cam;
   const [snap, setSnap] = useState<{ x?: number; y?: number }>({}), [size, setSize] = useState({ w: 0, h: 0 }), [grabbing, setGrabbing] = useState(false);
@@ -59,10 +60,11 @@ export function Stage({ guides, onGuides }: { guides: boolean; onGuides: () => v
     if (s.playing) set({ playing: false });
     if (grip && s.sel) { const o = outline(s.project, s.sel, moment()); if (o) start({ sel: s.sel, kind: grip, pivot: o.pivot, box: o.box, m: o.m }); return; }
     const n = pick(s.project, moment(), ...p); if (!n) { set({ sel: null }); return; }
-    // the belly moves the whole cat; heads, paws, feet and tails pose it
-    const part = n.part && n.part.slot !== 'torso' ? n.part : undefined, next: Sel = part ? { item: n.item.id, part: part.id } : { item: n.item.id }; set({ sel: next });
+    // the belly picks up the whole cat first and itself on a second click; heads, paws, feet and tails pose it
+    const belly = n.part?.slot === 'torso' && s.sel?.item === n.item.id && !(n.item.type === 'cat' && n.part.locked), inner = belly && !s.sel!.part ? { item: n.item.id, part: n.part!.id } : undefined;
+    const hit = n.part && n.item.type === 'cat' && (n.part.slot !== 'torso' || (belly && s.sel!.part === n.part.id)) ? drill(n.item, n.part) : undefined, part = hit && n.item.type === 'cat' ? n.item.parts.find((q) => q.id === hit) : undefined, next: Sel = part ? { item: n.item.id, part: part.id } : { item: n.item.id }; set({ sel: next });
     const pivot = at(n.m, 0, 0), reach = hypot(p[0] - pivot[0], p[1] - pivot[1]);
-    start({ sel: next, kind: part && isLimb(part.slot) && !e.altKey && reach > 30 * hypot(n.m[0], n.m[1]) ? 'limb' : 'move', m: n.m });
+    start({ sel: next, kind: part && isLimb(part.slot) && !e.altKey && reach > 30 * hypot(n.m[0], n.m[1]) ? 'limb' : 'move', m: n.m, inner });
   }
 
   function moveTo(e: React.PointerEvent) {
@@ -100,7 +102,7 @@ export function Stage({ guides, onGuides }: { guides: boolean; onGuides: () => v
     const { x, y, rot, sx, sy } = next; move(d.sel, { x, y, rot, sx, sy }, d.tag);
   }
   const localPivot = (d: Drag): [number, number] => d.pivot;
-  const up = () => { drag.current = null; setGrabbing(false); setSnap({}); endEdit(); };
+  const up = () => { const d = drag.current; if (d?.inner && !d.moved) set({ sel: d.inner }); drag.current = null; setGrabbing(false); setSnap({}); endEdit(); };
 
   function drop(e: React.DragEvent) {
     e.preventDefault(); const p = point(e), files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
@@ -114,7 +116,7 @@ export function Stage({ guides, onGuides }: { guides: boolean; onGuides: () => v
 
   const box = !playing && sel ? outline(project, sel, moment()) : null, view: Mat = [cam.z, 0, 0, cam.z, cam.x, cam.y], item = itemOf(project, sel), locked = !!(sel && target(project, sel)?.locked);
   const quad = box && (() => { const m = mul(view, box.m), b = box.box, c = ([[0, 1], [2, 1], [2, 3], [0, 3]] as const).map(([i, j]) => at(m, b[i], b[j])), mid = (p: number[], q: number[]) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], t = mid(c[0], c[1]), bot = mid(c[2], c[3]), l = hypot(t[0] - bot[0], t[1] - bot[1]) || 1; return { c, right: mid(c[1], c[2]), bottom: bot, knob: [t[0] + ((t[0] - bot[0]) / l) * 34, t[1] + ((t[1] - bot[1]) / l) * 34], top: t, joint: sel?.part ? at(m, 0, 0) : null }; })();
-  const empty = !project.items.length;
+  const empty = !project.items.length, [last, setLast] = useState<Project>(); useEffect(() => { if (empty) guard(listProjects().then((l) => setLast(l.find((p) => p.items.length && p.id !== get().project.id)))); }, [empty]);
 
   return (
     <div ref={wrap} className={`stage${grabbing ? ' grabbing' : ''}`} onPointerDown={down} onPointerMove={moveTo} onPointerUp={up} onPointerCancel={up} onDragOver={(e) => e.preventDefault()} onDrop={drop} aria-label="Meme canvas" role="application">
@@ -133,7 +135,7 @@ export function Stage({ guides, onGuides }: { guides: boolean; onGuides: () => v
           </>}
         </>}
       </svg>
-      {empty && <p className="empty">Pick a cat on the left to start, or drop a picture here.</p>}
+      {empty && <div className="empty"><p>{onLibrary ? 'Drop a picture here, or' : 'Pick a cat on the left, or drop a picture here.'}</p>{onLibrary && <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={onLibrary}>Pick a cat</button>}{last && <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => guard(open(last))}>Continue “{last.name}”</button>}</div>}
       <div className="view-tools" onPointerDown={(e) => e.stopPropagation()}>
         <IconButton icon="guides" label={guides ? 'Hide guides and safe margins' : 'Show guides and safe margins'} on={guides} onClick={onGuides} />
         <button type="button" className="icon-btn" aria-label="Zoom out" title="Zoom out" onClick={() => zoom(1 / 1.25)}>−</button>
@@ -169,8 +171,8 @@ export function attachTo(id: string, to: { cat: string; part: string } | undefin
 }
 function hint(sel: Sel | null) {
   const { project } = get(), i = itemOf(project, sel), part = partOf(i, sel); if (!i) return project.items.length ? 'Click anything to edit it. Drag a head, paw or tail to pose it.' : '';
-  if (part) return part.slot === 'head' ? 'Drag to move the head. It snaps back to the neck when close.' : isLimb(part.slot) ? `Drag to swing the ${SLOT_NAMES[part.slot].toLowerCase()}. Hold Option (Alt) to slide it freely.` : '';
-  if (i.type === 'cat') return 'Drag the belly to move the cat, or a paw, head or tail to pose it.';
+  if (part) return part.slot === 'head' ? 'Drag to move the head. It snaps back to the neck when close.' : part.slot === 'torso' ? 'Only the belly moves now. Click “Whole cat” on the right to move everything again.' : isLimb(part.slot) ? `Drag to swing the ${SLOT_NAMES[part.slot].toLowerCase()}. Hold Option (Alt) to slide it freely.` : '';
+  if (i.type === 'cat') return 'Drag the belly to move the cat. Click it again to edit only the belly.';
   if (i.type === 'prop' && i.attach) return 'Attached to the cat, so it follows every movement.';
   return '';
 }

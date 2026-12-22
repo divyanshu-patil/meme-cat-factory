@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { type Face, type Slot, type View, SLOTS, VIEWS, catById } from '../art/cats.ts';
-import { activeCat, get, guard, say, swapCat, useArt } from '../editor.ts';
+import { type Face, type Slot, type View, SLOTS, VIEWS, onHead } from '../art/cats.ts';
+import { isReal, realPart } from '../art/real.ts';
+import { activeCat, catIn, edit, get, guard, say, swapCat, useArt } from '../editor.ts';
 import { type HeadArt, type Pack, type PackPart, type Picture, type Sheet, addAsset, decode, lib, picture, savePack } from '../library.ts';
 import { type Piece, type Pixels, type Rect, applyMask, backdrop, splitSheet } from '../pixels.ts';
 import { SMALL, ctxOf, partSprite, ready } from '../render.ts';
-import { FACE_NAMES, SLOT_NAMES, VIEW_NAMES, joint, makeCat, mat, rest, restOrder, uid } from '../scene.ts';
+import { FACE_NAMES, SLOT_NAMES, VIEW_NAMES, catName, joint, makeCat, mat, rest, restOrder, uid } from '../scene.ts';
 import { Dialog, IconButton, Slider, degrees, pickFiles, pixels } from './bits.tsx';
 
 /** A cut-out being tagged. u, v: joint position inside it, 0 to 1. */
@@ -32,11 +33,11 @@ function scaleOf(d: Draft, all: Draft[]): number {
   if (d.size) return d.size; const mates = all.filter((o) => o.sheet === d.sheet && o.slot && o.view === d.view), by = mates.find((o) => o.slot === 'head') ?? mates.find((o) => o.slot === 'torso'), wide = { head: 520, torso: 385, arm: 100, foot: 150, tail: 95 } as Record<string, number>;
   if (by && mates.length > 1) return wide[by.slot] / by.rect[2]; return d.slot ? wide[kind(d.slot)] / d.rect[2] : 1;
 }
-const guess = (ps: Piece[], sheet: string, view: View): Draft[] => { const big = [...ps].sort((a, b) => b.rect[2] * b.rect[3] - a.rect[2] * a.rect[3]); return ps.map((p) => { const n = big.indexOf(p), slot: Slot | '' = ps.length < 3 ? '' : n === 0 ? 'head' : n === 1 ? 'torso' : '', [u, v] = slot ? JOINT[slot] : [0.5, 0.5]; return { id: uid(), sheet, rect: p.rect, label: p.label, turn: 0, slot, view, face: 'blank', u, v }; }); };
+const guess = (ps: Piece[], sheet: string, view: View): Draft[] => { const big = [...ps].sort((a, b) => b.rect[2] * b.rect[3] - a.rect[2] * a.rect[3]), flat = (p?: Piece) => (p ? p.rect[2] / p.rect[3] : 0); if (flat(big[1]) > flat(big[0])) [big[0], big[1]] = [big[1], big[0]]; /* of the two biggest pieces, the head is the wider shape */ return ps.map((p) => { const n = big.indexOf(p), slot: Slot | '' = ps.length < 3 ? '' : n === 0 ? 'head' : n === 1 ? 'torso' : '', [u, v] = slot ? JOINT[slot] : [0.5, 0.5]; return { id: uid(), sheet, rect: p.rect, label: p.label, turn: 0, slot, view, face: 'blank', u, v }; }); };
 
 export function PackDialog({ pack: packId, head, onClose }: { pack?: string; head?: boolean; onClose: () => void }) {
   const from = packId ? lib.packs.get(packId) : undefined, wearing = activeCat(get().project, get().sel)?.char, art = useArt();
-  const [name, setName] = useState(from?.name ?? (head ? `${catById[wearing ?? '']?.name ?? 'My'} remix` : 'My cat')), [base] = useState(from?.base ?? (head && !from && wearing && catById[wearing] ? wearing : undefined));
+  const [name, setName] = useState(from?.name ?? (head ? `${catName(wearing ?? '') ?? 'My'} remix` : 'My cat')), [base] = useState(from?.base ?? (head && !from && wearing && catName(wearing) ? wearing : undefined));
   const [sheets, setSheets] = useState<Loaded[]>([]), [now, setNow] = useState(0), [drafts, setDrafts] = useState<Draft[]>([]), [on, setOn] = useState<string | null>(null), [view, setView] = useState<View>('front'), [busy, setBusy] = useState(false);
   const sheet = sheets[now], mine = drafts.filter((d) => d.sheet === sheet?.asset), sel = drafts.find((d) => d.id === on), up = (id: string, f: Partial<Draft>) => setDrafts((l) => l.map((d) => (d.id === id ? { ...d, ...f } : d)));
 
@@ -61,14 +62,16 @@ export function PackDialog({ pack: packId, head, onClose }: { pack?: string; hea
 
   // ---------- assembled preview ----------
   const canvas = useRef<HTMLCanvasElement>(null), cuts = useMemo(() => new Map(drafts.filter((d) => d.slot).flatMap((d) => { const s = sheets.find((o) => o.asset === d.sheet); return s ? [[d.id, crop(s, d, drafts)] as const] : []; })), [drafts, sheets]), S = 320 / 980, spots = useRef<{ id: string; box: Rect }[]>([]);
-  const place = (d: Draft): [number, number] => (d.ax !== undefined && d.ay !== undefined ? [d.ax, d.ay] : joint(d.slot as Slot, d.view)), used = (slot: Slot) => { const l = drafts.filter((d) => d.slot === slot && d.view === view); return l.find((d) => d.id === on) ?? l.find((d) => d.face === 'blank') ?? l[0]; };
+  /** Where a part joins the cat being edited: photo cats have their own proportions. */
+  const home = (slot: Slot, v: View): [number, number] => { const r = base && isReal(base) ? realPart(base, slot, v) : null, h = r && onHead(slot) ? realPart(base!, 'head', v) : null; return r ? [r.ax + (h?.ax ?? 0), r.ay + (h?.ay ?? 0)] : joint(slot, v); };
+  const place = (d: Draft): [number, number] => (d.ax !== undefined && d.ay !== undefined ? [d.ax, d.ay] : home(d.slot as Slot, d.view)), used = (slot: Slot) => { const l = drafts.filter((d) => d.slot === slot && d.view === view); return l.find((d) => d.id === on) ?? l.find((d) => d.face === 'blank') ?? l[0]; };
   useEffect(() => {
-    const c = canvas.current!, x = ctxOf(c); c.width = c.height = 640; const stand = base && makeCat(base, { view });
+    const c = canvas.current; if (!c) return; /* nothing to show until a sheet is in */ const x = ctxOf(c); c.width = c.height = 640; const stand = base && makeCat(base, { view });
     ready(() => {
       x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, 320, 320); x.translate(160, 160 + 145 * S); x.scale(S, S); spots.current = [];
-      for (const slot of restOrder(view)) { const d = used(slot), cut = d && cuts.get(d.id); x.save();
+      for (const slot of restOrder(view, !!base && isReal(base))) { if (onHead(slot) && used('head')) continue; /* a new head brings its own face */ const d = used(slot), cut = d && cuts.get(d.id); x.save();
         if (cut) { const k = scaleOf(d, drafts), [ax, ay] = place(d); x.translate(ax, ay); x.scale(k, k); x.drawImage(cut, -d.u * cut.width, -d.v * cut.height); if (d.id === on) { x.strokeStyle = '#c93d66'; x.lineWidth = 3 / k; x.strokeRect(-d.u * cut.width, -d.v * cut.height, cut.width, cut.height); x.fillStyle = '#c93d66'; x.beginPath(); x.arc(0, 0, 9 / k, 0, 7); x.fill(); } spots.current.push({ id: d.id, box: [ax - d.u * cut.width * k, ay - d.v * cut.height * k, cut.width * k, cut.height * k] }); }
-        else if (stand) { const sp = partSprite(stand, stand.parts.find((q) => q.slot === slot)!, SMALL); if (sp) { x.transform(...mat({ x: joint(slot, view)[0], y: joint(slot, view)[1], rot: rest(slot, view).rot })); x.globalAlpha = 0.9; x.scale(1 / sp.res, 1 / sp.res); x.drawImage(sp.img, -sp.px, -sp.py); } }
+        else if (stand) { const sp = partSprite(stand, stand.parts.find((q) => q.slot === slot)!, SMALL); if (sp) { const [hx, hy] = home(slot, view); x.transform(...mat({ x: hx, y: hy, rot: isReal(base!) ? realPart(base!, slot, view)!.lean : rest(slot, view).rot })); x.globalAlpha = 0.9; x.scale(1 / sp.res, 1 / sp.res); x.drawImage(sp.img, -sp.px, -sp.py); } }
         x.restore(); }
     });
   }, [cuts, view, on, art, drafts, base]);
@@ -80,7 +83,7 @@ export function PackDialog({ pack: packId, head, onClose }: { pack?: string; hea
     const good = drafts.filter((d) => d.slot && cuts.has(d.id)); if (!good.length) return say('Tag at least one piece with a body part first', true); if (!base && !good.some((d) => d.slot === 'head')) return say('Tag one piece as the head first', true); setBusy(true);
     try {
       const parts: PackPart[] = []; for (const d of good) { const c = cuts.get(d.id)!, a = await addAsset(await c.convertToBlob({ type: 'image/png' }), `${name} ${SLOT_NAMES[d.slot as Slot]}`, 'part'), [ax, ay] = place(d); parts.push({ id: d.id, slot: d.slot as Slot, view: d.view, ...(d.slot === 'head' ? { face: d.face } : {}), asset: a.id, px: d.u * c.width, py: d.v * c.height, ax, ay, size: scaleOf(d, drafts), sheet: d.sheet, rect: d.rect, label: d.label, turn: d.turn }); }
-      const p: Pack = { id: from?.id ?? 'pack-' + uid(), name: name.trim() || 'My cat', base, sheets: sheets.map(({ asset, gap, knock }) => ({ asset, gap, knock })), parts }; await savePack(p); swapCat(p.id); say(`Saved ${p.name}`); onClose();
+      const p: Pack = { id: from?.id ?? 'pack-' + uid(), name: name.trim() || 'My cat', base, sheets: sheets.map(({ asset, gap, knock }) => ({ asset, gap, knock })), parts }; await savePack(p); swapCat(p.id); const face = head && good.find((d) => d.slot === 'head')?.face, cat = activeCat(get().project, get().sel); if (face && face in FACE_NAMES && cat) edit((q) => { catIn(q, cat.id).face = face as Face; }); /* show the new head straight away */ say(`Saved ${p.name}`); onClose();
     } catch (e) { say(e instanceof Error ? e.message : 'That didn’t save', true); setBusy(false); }
   }
   const have = (v: View) => drafts.some((d) => d.view === v && d.slot), dup = async () => { if (!from) return; const p: Pack = { ...structuredClone(from), id: 'pack-' + uid(), name: from.name + ' copy' }; await savePack(p); say(`Made ${p.name}`); onClose(); };
@@ -115,7 +118,7 @@ export function PackDialog({ pack: packId, head, onClose }: { pack?: string; hea
           <section className="pack-view">
             <canvas ref={canvas} aria-label="The assembled cat" onPointerDown={grab} onPointerMove={drift} onPointerUp={() => { nudge.current = null; }} />
             <div className="row wrap">{(Object.keys(VIEWS) as View[]).filter((v) => base || have(v) || v === view).map((v) => <button key={v} type="button" aria-pressed={v === view} onClick={() => setView(v)}>{VIEW_NAMES[v]}</button>)}</div>
-            <p className="note">Drag a part to set where it sits on the body.{base && ` Anything you don’t add stays ${catById[base].name}’s.`} A missing left or right paw is mirrored from the other.</p>
+            <p className="note">Drag a part to set where it sits on the body.{base && ` Anything you don’t add stays ${catName(base)}’s.`} A missing left or right paw is mirrored from the other.</p>
             <label className="field"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
             <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => void save()}>{busy ? 'Saving' : 'Save cat'}</button>{from && <button type="button" onClick={() => guard(dup())}>Duplicate</button>}</div>
           </section>

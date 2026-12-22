@@ -1,13 +1,14 @@
 import { type ReactNode, useDeferredValue, useState } from 'react';
 import type { Face } from '../art/cats.ts';
 import { PROPS, type PropSpec } from '../art/props.ts';
-import { activeCat, addPicture, addProp, catIn, edit, get, guard, heldBy, insertCat, open, say, set, swapCat, useArt, useEditor } from '../editor.ts';
+import { activeCat, addPicture, addProp, catIn, catSize, edit, get, guard, heldBy, insertCat, open, say, set, swapCat, useArt, useEditor } from '../editor.ts';
 import { characters, facesOf, lib, picture, ranked, removeAsset, removeFrom, removePack, saveTo, toggleFav, touchRecent } from '../library.ts';
 import { type Cat, type Pose, type Project, type Twist, EYES, FACE_NAMES, POSES, TEMPLATES, applyPose, makeCat, makeProp, makeProject, poseFrom, propAt, uid, vary } from '../scene.ts';
 import { Icon, IconButton, pickFiles } from './bits.tsx';
+import { PartsShelf } from './Parts.tsx';
 import { BODY_CROP, CHEST_CROP, type Crop, HEAD_CROP, Thumb } from './Thumb.tsx';
 
-const TABS = ['Cats', 'Poses', 'Faces', 'Props', 'Templates'] as const;
+const TABS = ['Cats', 'Parts', 'Poses', 'Faces', 'Props', 'Templates'] as const;
 type Tab = (typeof TABS)[number];
 
 interface CardProps { id: string; name: string; note?: string; on?: boolean; off?: string; make: () => Project | ReturnType<typeof makeProject>['items']; stamp: string; crop?: Crop; plain?: boolean; onPick: () => void; drag?: string; actions?: ReactNode }
@@ -25,9 +26,9 @@ function Card({ id, name, note, on, off, make, stamp, crop, plain, onPick, drag,
 const Group = ({ title, children, side }: { title?: string; children: ReactNode; side?: ReactNode }) => <section className="group">{title && <header><h3>{title}</h3>{side}</header>}<ul className="cards">{children}</ul></section>;
 const Trash = ({ name, onClick }: { name: string; onClick: () => void }) => <IconButton icon="trash" label={`Delete ${name}`} onClick={() => { if (confirm(`Delete “${name}”? Memes that already use it will lose it.`)) onClick(); }} />;
 
-export function Shelf({ onImport }: { onImport: (o: { pack?: string; head?: boolean }) => void }) {
+export function Shelf({ onImport, open: showing, onClose }: { onImport: (o: { pack?: string; head?: boolean }) => void; open: boolean; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('Cats'), [query, setQuery] = useState(''), q = useDeferredValue(query.trim().toLowerCase());
-  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), art = useArt(), cat = activeCat(project, sel), char = cat?.char ?? 'mochi';
+  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), art = useArt(), cat = activeCat(project, sel), char = cat?.char ?? 'ginger';
   const match = (...t: (string | undefined)[]) => !q || t.some((s) => s?.toLowerCase().includes(q)), see = (t: Tab) => (q ? true : tab === t);
   const look = JSON.stringify([char, cat?.view, cat?.face, cat?.eyes, cat?.body]); // thumbnails show your cat, so they refresh when it changes
   const posed = (pose: Pose): Cat => { const c = makeCat(char, { view: cat?.view, body: cat?.body, eyes: cat?.eyes, face: cat?.face }); applyPose(c, pose); return c; };
@@ -36,10 +37,10 @@ export function Shelf({ onImport }: { onImport: (o: { pack?: string; head?: bool
   const cats = see('Cats') && (() => {
     const chars = ranked('cat:', characters()).filter((c) => match(c.name, c.note, 'cat')), saved = lib.presets.filter((p) => match(p.name));
     return <>
-      {!!chars.length && <Group title={q ? 'Cats' : undefined}>{chars.map((c) => <Card key={c.id} id={'cat:' + c.id} name={c.name} note={c.note} on={c.id === cat?.char} crop={BODY_CROP} stamp={c.custom ? c.id + art : c.id} make={() => [makeCat(c.id, { view: undefined })]} onPick={() => swapCat(c.id)}
-        actions={<><IconButton icon="plus" label={`Add ${c.name} as another cat`} onClick={() => insertCat(c.id)} />{c.custom && <><IconButton icon="pencil" label={`Edit ${c.name}’s artwork`} onClick={() => onImport({ pack: c.id })} /><Trash name={c.name} onClick={() => guard(removePack(c.id))} /></>}</>} />)}</Group>}
+      {([['custom', 'Your cats'], ['real', 'Photo cats'], ['plush', 'Plush cats']] as const).map(([kind, title]) => { const l = chars.filter((c) => c.kind === kind); return !!l.length && <Group key={kind} title={title}>{l.map((c) => <Card key={c.id} id={'cat:' + c.id} name={c.name} note={c.note} on={c.id === cat?.char} crop={BODY_CROP} stamp={c.kind === 'custom' ? c.id + art : c.id} make={() => [makeCat(c.id, { view: undefined })]} onPick={() => swapCat(c.id)}
+        actions={<><IconButton icon="plus" label={`Add ${c.name} as another cat`} onClick={() => insertCat(c.id)} />{c.kind === 'custom' && <><IconButton icon="pencil" label={`Edit ${c.name}’s artwork`} onClick={() => onImport({ pack: c.id })} /><Trash name={c.name} onClick={() => guard(removePack(c.id))} /></>}</>} />)}</Group>; })}
       {!!saved.length && <Group title="Saved characters">{saved.map((p) => <Card key={p.id} id={'preset:' + p.id} name={p.name} crop={BODY_CROP} stamp={p.id} make={() => [{ ...p.cat, x: 540, y: 690, sx: 1, sy: 1 }, ...p.extras]} onPick={() => {
-        const ids = new Map(p.cat.parts.map((o) => [o.id, uid()])), c = structuredClone(p.cat), old = cat && project.items.length ? cat : undefined; c.id = uid(); c.parts.forEach((o) => (o.id = ids.get(o.id)!)); if (old) Object.assign(c, { x: old.x, y: old.y, sx: old.sx, sy: old.sy });
+        const ids = new Map(p.cat.parts.map((o) => [o.id, uid()])), c = structuredClone(p.cat), old = cat && project.items.length ? cat : undefined; c.id = uid(); c.parts.forEach((o) => (o.id = ids.get(o.id)!)); const k = catSize(project); Object.assign(c, old ? { x: old.x, y: old.y, sx: old.sx, sy: old.sy } : { x: project.w / 2, y: project.h / 2 + 150 * k, sx: k, sy: (k * c.sy) / c.sx });
         edit((s) => { if (old) s.items = s.items.filter((i) => i.id !== old.id && !(i.type === 'prop' && i.attach?.cat === old.id)); s.items.push(c, ...p.extras.map((e) => ({ ...structuredClone(e), id: uid(), ...(e.type === 'prop' && e.attach ? { attach: { cat: c.id, part: ids.get(e.attach.part)! } } : {}) }))); }); set({ sel: { item: c.id } });
       }} actions={<Trash name={p.name} onClick={() => guard(removeFrom('preset', p.id))} />} />)}</Group>}
       {!q && <div className="shelf-actions"><button type="button" onClick={() => onImport({})}>Import your own cat art</button><button type="button" disabled={!cat} onClick={() => { if (!cat) return; const name = prompt('Name this character', characters().find((c) => c.id === cat.char)?.name + ' remix'); if (name?.trim()) guard(saveTo('preset', { id: uid(), name: name.trim(), cat: structuredClone(cat), extras: structuredClone(heldBy(project, cat)) }).then(() => say(`Saved ${name.trim()}`))); }}>Save this cat as a character</button></div>}
@@ -72,17 +73,17 @@ export function Shelf({ onImport }: { onImport: (o: { pack?: string; head?: bool
   const scenes = see('Templates') && (() => {
     const all = ranked('template:', [...lib.templates.map((t) => ({ id: t.id, name: t.name, custom: true, full: true, make: () => ({ ...structuredClone(t.project), id: uid(), updated: Date.now() }) })), ...TEMPLATES]).filter((t) => match(t.name, 'template'));
     return <>
-      {!q && <section className="group"><header><h3>New variation of this meme</h3></header><div className="twists">{([['cat', 'Other cat'], ['expression', 'Other face'], ['prop', 'Other prop'], ['background', 'Other colour']] as [Twist, string][]).map(([t, name]) => <button key={t} type="button" onClick={() => { const next = vary(get().project, t, characters().map((c) => c.id)); guard(open(next).then(() => say(`Made “${next.name}”. The original is in Open.`))); }}>{name}</button>)}</div></section>}
+      {!q && <section className="group"><header><h3>New variation of this meme</h3></header><div className="twists">{([['cat', 'Other cat'], ['expression', 'Other face'], ['prop', 'Other prop'], ['background', 'Other colour']] as [Twist, string][]).map(([t, name]) => <button key={t} type="button" disabled={!cat} onClick={() => { const next = vary(get().project, t, characters().filter((c) => c.kind !== 'plush' || c.id === char).map((c) => c.id)); guard(open(next).then(() => say(`Made “${next.name}”. The original is in Open.`))); }}>{name}</button>)}</div></section>}
       {(['Full memes', 'One cat, ready to go'] as const).map((title, g) => { const l = all.filter((t) => !!t.full === !g); return !!l.length && <Group key={title} title={title}>{l.map((t) => <Card key={t.id} id={'template:' + t.id} name={t.name} plain={false} stamp={t.id} make={t.make} onPick={() => { touchRecent('template:' + t.id); guard(open(t.make())); }} actions={t.custom && <Trash name={t.name} onClick={() => guard(removeFrom('template', t.id))} />} />)}</Group>; })}
       {!q && <div className="shelf-actions"><button type="button" onClick={() => { const name = prompt('Name this template', project.name); if (name?.trim()) guard(saveTo('template', { id: uid(), name: name.trim(), project: structuredClone(project) }).then(() => say(`Saved ${name.trim()}`))); }}>Save this scene as a template</button></div>}
     </>;
   })();
 
   return (
-    <aside className="shelf" aria-label="Library">
-      <div className="search"><Icon name="search" /><input type="search" placeholder="Search everything" aria-label="Search the library" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
+    <aside className="shelf" aria-label="Library" hidden={!showing}>
+      <div className="search"><Icon name="search" /><input type="search" placeholder="Search everything" aria-label="Search the library" value={query} onChange={(e) => setQuery(e.target.value)} /><IconButton icon="close" label="Close library" onClick={onClose} /></div>
       {!q && <div className="tabs" role="tablist" aria-label="Library">{TABS.map((t) => <button key={t} type="button" role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}</button>)}</div>}
-      <div className="shelf-scroll" role="tabpanel">{cats}{poses}{expr}{props}{scenes}</div>
+      <div className="shelf-scroll" role="tabpanel">{cats}{see('Parts') && <PartsShelf query={q} />}{poses}{expr}{props}{scenes}</div>
     </aside>
   );
 }

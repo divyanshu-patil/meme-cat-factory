@@ -1,29 +1,30 @@
 import { type ReactNode, useState } from 'react';
 import { type View, VIEWS } from '../art/cats.ts';
 import { propById } from '../art/props.ts';
-import { arrange, catIn, duplicate, edit, endEdit, flag, get, guard, itemOf, move, partOf, remove, set, shown, target, turn, useArt, useEditor } from '../editor.ts';
-import { addAsset, facesOf, viewsOf } from '../library.ts';
+import { isReal } from '../art/real.ts';
+import { activeCat, addFx, arrange, canReorder, catIn, duplicate, edit, endEdit, flag, get, guard, holderOf, isLow, itemOf, lowLayer, move, partOf, remove, reorder, set, setLow, setReach, shown, target, turn, useArt, useEditor } from '../editor.ts';
+import { addAsset, facesOf, lib, viewsOf } from '../library.ts';
 import { type Sel, paintKey, propPaintKey } from '../render.ts';
-import { type Caption, type Cat, type Item, type Part, type Project, type Figure, type Prop, BODY, CRUNCHES, EYES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, isLimb } from '../scene.ts';
-import { Choice, Color, Icon, IconButton, Section, Slider, Toggle, degrees, pickFiles, pixels } from './bits.tsx';
+import { type Caption, type Cat, type Item, type LowRes, type Part, type Project, type Figure, type Prop, BODY, CRUNCHES, EYES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, isLimb, xf } from '../scene.ts';
+import { Choice, Color, Icon, IconButton, Section, Slider, Splitter, Toggle, degrees, pickFiles, pixels } from './bits.tsx';
+import { PartArt } from './Parts.tsx';
 import { attachTo, nameOfProp } from './Stage.tsx';
 import type { RetouchTool } from './Retouch.tsx';
 
 export const FONTS = ['Impact', 'Arial Rounded MT Bold', 'Comic Sans MS', 'Marker Felt', 'Helvetica Neue', 'Georgia', 'Courier New'];
-export const labelOf = (i: Item) => (i.type === 'cat' ? 'Cat' : i.type === 'text' ? `“${i.text.split('\n')[0].slice(0, 22) || 'Empty text'}”` : i.type === 'shape' ? SHAPE_NAMES[i.kind] : nameOfProp(i.asset, i.name));
+export const labelOf = (i: Item) => (i.type === 'cat' ? 'Cat' : i.type === 'text' ? `“${i.text.split('\n')[0].slice(0, 22) || 'Empty text'}”` : i.type === 'shape' ? SHAPE_NAMES[i.kind] : i.type === 'lowres' ? (i.blur === undefined ? 'Low-res' : 'Blur') : nameOfProp(i.asset, i.name));
 export const SHAPE_NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', bubble: 'Speech bubble', arrow: 'Arrow', line: 'Line' };
 
-function Actions({ sel, retouch }: { sel: Sel; retouch: (t: RetouchTool) => void }) {
+function Actions({ sel }: { sel: Sel }) {
   const p = useEditor((s) => s.project), o = target(p, sel), i = itemOf(p, sel); if (!o || !i) return null; const now = shown(p, sel)!;
   return (
     <div className="actions" role="toolbar" aria-label="Arrange">
-      <IconButton icon="flip" label="Flip" onClick={() => move(sel, { flip: !now.flip }, '')} />
-      <IconButton icon="copy" label="Duplicate" onClick={() => duplicate(sel)} />
-      <IconButton icon="up" label="Bring forward" onClick={() => arrange(sel, 1)} />
-      <IconButton icon="down" label="Send backward" onClick={() => arrange(sel, -1)} />
+      {i.type !== 'lowres' && <><IconButton icon="flip" label="Flip" onClick={() => move(sel, { flip: !now.flip }, '')} />
+      <IconButton icon="copy" label="Duplicate" onClick={() => duplicate(sel)} /></>}
+      {!(i.type === 'lowres' && i.one) && <><IconButton icon="up" label="Bring forward" onClick={() => arrange(sel, 1)} />
+      <IconButton icon="down" label="Send backward" onClick={() => arrange(sel, -1)} /></>}
       <IconButton icon={o.locked ? 'lock' : 'open'} label={o.locked ? 'Unlock' : 'Lock in place'} on={!!o.locked} onClick={() => flag(sel, 'locked')} />
       <IconButton icon={o.hidden ? 'shut' : 'eye'} label={o.hidden ? 'Show' : 'Hide'} on={!!o.hidden} onClick={() => flag(sel, 'hidden')} />
-      {(i.type === 'cat' || i.type === 'prop') && <IconButton icon="brush" label="Retouch: brush, cut out, liquify, warp" onClick={() => retouch(i.type === 'prop' && !propById[i.asset] ? 'lasso' : 'brush')} />}
       <IconButton icon="trash" label="Delete" disabled={o.locked} onClick={() => remove(sel)} />
     </div>
   );
@@ -51,13 +52,11 @@ function CatPanel({ cat, sel, onImport, onSaveHint }: { cat: Cat; sel: Sel; onIm
       <Place sel={sel} scale={[0.2, 2.5]} />
       {body('head', 'Head size', 0.4, 2)}{body('bellyW', 'Belly width', 0.6, 2.2)}{body('bellyH', 'Belly height', 0.6, 1.7)}{body('paws', 'Paw size', 0.5, 2.2)}{body('tail', 'Tail size', 0.3, 2)}
       <TailCurve cat={cat} />
+      <button type="button" onClick={() => edit((p) => { const c = catIn(p, cat.id); for (const q of c.parts) if (!q.locked) Object.assign(q, { x: 0, y: 0, rot: 0, sx: 1, sy: 1, bend: 0, flip: false }); c.lean = xf(); delete c.pose; })}>Reset pose</button>
     </Section>
     {drawn && cat.view !== 'rear' && <Section title="Eyes" side={<button type="button" className="link" onClick={() => up('eyes', (c) => { c.eyes = { ...EYES }; })}>Reset</button>}>
       {eyes('size', 'Eye size', 0.5, 1.6, 1)}{eyes('pupil', 'Pupil size', 0.2, 1.3, 1)}{eyes('gazeX', 'Look left or right', -1, 1, 0)}{eyes('gazeY', 'Look up or down', -1, 1, 0)}{eyes('cross', 'Cross-eyed', -1, 1, 0)}
     </Section>}
-    <Section title="Parts" side={<button type="button" className="link" onClick={() => edit((p) => { const c = catIn(p, cat.id); for (const q of c.parts) if (!q.locked) Object.assign(q, { x: 0, y: 0, rot: 0, sx: 1, sy: 1, bend: 0, flip: false }); delete c.pose; })}>Reset pose</button>}>
-      <ul className="stack">{[...cat.parts].reverse().map((q) => <Row key={q.id} name={SLOT_NAMES[q.slot]} sel={{ item: cat.id, part: q.id }} o={q} />)}</ul>
-    </Section>
     {onSaveHint}
   </>;
 }
@@ -70,8 +69,9 @@ const Facing = ({ view }: { view: View }) => { const k = { front: 0, 'front-left
 const abs = Math.abs;
 
 function PartPanel({ cat, part, sel, onImport }: { cat: Cat; part: Part; sel: Sel; onImport: (o: { pack?: string; head?: boolean }) => void }) {
-  const o = shown(useEditor((s) => s.project), sel)!, up = (f: (q: Part) => void, what = '') => edit((p) => f(catIn(p, cat.id).parts.find((q) => q.id === part.id)!), what && what + part.id), key = paintKey(cat, part.slot);
+  const o = shown(useEditor((s) => s.project), sel)!, up = (f: (q: Part) => void, what = '') => edit((p) => f(catIn(p, cat.id).parts.find((q) => q.id === part.id)!), what && what + part.id), key = paintKey(cat, part), swap = isReal(cat.char);
   return <>
+    {swap && <Section title={`Swap ${SLOT_NAMES[part.slot].toLowerCase()}`}><PartArt cat={cat} slot={part.slot} /></Section>}
     <Section title={SLOT_NAMES[part.slot]} side={<button type="button" className="link" onClick={() => set({ sel: { item: cat.id } })}>Whole cat</button>}>
       <Place sel={sel} scale={[0.2, 2.5]} />
       <Slider label="Stretch wide" value={o.sx} min={0.3} max={2.5} neutral={1} onChange={(v) => nudge(sel, { sx: v }, 'sx')} onDone={endEdit} />
@@ -79,7 +79,7 @@ function PartPanel({ cat, part, sel, onImport }: { cat: Cat; part: Part; sel: Se
       {isLimb(part.slot) && !part.slot.startsWith('foot') && <Slider label="Curve" value={part.bend} min={-200} max={200} step={1} neutral={0} show={degrees} onChange={(v) => up((q) => { q.bend = v; }, 'bend')} onDone={endEdit} />}
       <div className="row"><button type="button" onClick={() => nudge(sel, { x: 0, y: 0 }, '')}>Snap to joint</button><button type="button" onClick={() => up((q) => Object.assign(q, { x: 0, y: 0, rot: 0, sx: 1, sy: 1, bend: 0, flip: false, keys: undefined }))}>Reset part</button></div>
       {part.paint?.[key] && <button type="button" onClick={() => up((q) => { delete q.paint![key]; })}>Undo retouching on this part</button>}
-      {part.slot === 'head' && <button type="button" onClick={() => onImport({ pack: propById[cat.char] ? undefined : cat.char, head: true })}>Import another head</button>}
+      {part.slot === 'head' && <button type="button" onClick={() => onImport({ pack: lib.packs.has(cat.char) ? cat.char : undefined, head: true })}>Import another head</button>}
     </Section>
   </>;
 }
@@ -141,17 +141,33 @@ function ShapePanel({ shape, sel }: { shape: Figure; sel: Sel }) {
 }
 
 const LO = 20, detailAt = (v: number, top: number) => Math.round(LO * (top / LO) ** v), detailTo = (px: number, top: number) => Math.log(px / LO) / Math.log(top / LO);
-/** Shared by the scene panel and the export dialog. */
-export function LowRes({ project }: { project: Project }) {
-  const c = project.crunch, up = (f: (c: Project['crunch']) => void, what = '') => edit((p) => f(p.crunch), what), s = (k: 'jpeg' | 'fry' | 'noise' | 'colors', label: string) => <Slider label={label} value={c[k]} min={0} max={1} neutral={0} onChange={(v) => up((q) => { q[k] = v; }, 'cr' + k)} onDone={endEdit} />;
+/** What can be done to any layer: reshape its pixels, blur it, make it low-res. */
+function Effects({ sel, retouch }: { sel: Sel; retouch: (t: RetouchTool) => void }) {
+  const p = useEditor((s) => s.project), id = sel.part ?? sel.item, holder = holderOf(p, sel);
   return <>
-    <Toggle label="Make it low-res" on={c.on} onChange={(v) => up((q) => { q.on = v; })} />
-    {c.on && <>
-      <div className="presets">{Object.entries(CRUNCHES).map(([name, v]) => <button key={name} type="button" onClick={() => up((q) => Object.assign(q, v))}>{name}</button>)}</div>
-      <Slider label="Detail" value={detailTo(Math.min(c.detail, project.w), project.w)} min={0} max={1} step={0.005} show={() => `${Math.min(c.detail, project.w)} px wide`} onChange={(v) => up((q) => { q.detail = detailAt(v, project.w); }, 'crd')} onDone={endEdit} />
-      {s('jpeg', 'JPEG crunch')}{s('fry', 'Deep fry')}{s('noise', 'Grain')}{s('colors', 'Fewer colours')}
-      <Choice label="Blow it up" value={c.smooth ? 'blurry' : 'blocky'} options={[['blurry', 'Blurry'], ['blocky', 'Blocky']]} onChange={(v) => up((q) => { q.smooth = v === 'blurry'; })} />
-    </>}
+    <Section title="Edit this layer"><div className="tools">{([['liquify', 'liquify', 'Liquify'], ['warp', 'warp', 'Warp'], ['brush', 'brush', 'Brush'], ['lasso', 'lasso', 'Cut out']] as const).map(([t, icon, name]) => <button key={t} type="button" onClick={() => retouch(t)}><Icon name={icon} />{name}</button>)}</div></Section>
+    <Section title="Effects">{[false, true].map((blur) => {
+      const on = isLow(p, id, blur), solo = p.items.find((i): i is LowRes => i.type === 'lowres' && i.one === id && (i.blur !== undefined) === blur);
+      return <div key={+blur} className="effect"><Toggle label={blur ? 'Blur' : 'Low-res'} on={on} onChange={(v) => setLow(id, v, blur)} />{solo ? <Look layer={solo} project={p} /> : on ? <p className="note">Comes from the {blur ? 'blur' : 'low-res'} layer above it.</p> : holder && isLow(p, holder, blur) ? <p className="note">Already applied to the whole cat.</p> : null}</div>;
+    })}</Section>
+  </>;
+}
+function Look({ layer, project }: { layer: LowRes; project: Project }) {
+  const up = (f: (c: LowRes) => void, what = '') => edit((p) => f(p.items.find((i) => i.id === layer.id) as LowRes), what && what + layer.id), s = (k: 'jpeg' | 'fry' | 'noise' | 'colors', label: string) => <Slider label={label} value={layer[k]} min={0} max={1} neutral={0} onChange={(v) => up((q) => { q[k] = v; }, 'cr' + k)} onDone={endEdit} />;
+  if (layer.blur !== undefined) return <Slider label="Amount" value={layer.blur} min={2} max={120} step={1} show={pixels} onChange={(v) => up((q) => { q.blur = v; }, 'blur')} onDone={endEdit} />;
+  return <>
+    <div className="presets">{Object.entries(CRUNCHES).map(([name, v]) => <button key={name} type="button" onClick={() => up((q) => Object.assign(q, v))}>{name}</button>)}</div>
+    <Slider label="Detail" value={detailTo(Math.min(layer.detail, project.w), project.w)} min={0} max={1} step={0.005} show={() => `${Math.min(layer.detail, project.w)} px wide`} onChange={(v) => up((q) => { q.detail = detailAt(v, project.w); }, 'crd')} onDone={endEdit} />
+    {s('jpeg', 'JPEG crunch')}{s('fry', 'Deep fry')}{s('noise', 'Grain')}{s('colors', 'Fewer colours')}
+    <Choice label="Blow it up" value={layer.smooth ? 'blurry' : 'blocky'} options={[['blurry', 'Blurry'], ['blocky', 'Blocky']]} onChange={(v) => up((q) => { q.smooth = v === 'blurry'; })} />
+  </>;
+}
+/** The scene's low-res layer: shared by the scene panel and the export dialog. */
+export function LowResLayer({ project }: { project: Project }) {
+  const layer = lowLayer(project);
+  return <>
+    <Toggle label="Low-res layer" on={!!layer && !layer.hidden} onChange={(v) => { if (!layer) { const was = get().sel; addFx(false, true); set({ sel: was }); } else edit((p) => { p.items.find((i) => i.id === layer.id)!.hidden = !v; }); }} />
+    {layer && !layer.hidden && <><p className="note">Degrades everything under it in the layer list. Whatever sits above it stays sharp.</p><Look layer={layer} project={project} /></>}
   </>;
 }
 
@@ -166,7 +182,7 @@ function ScenePanel({ project }: { project: Project }) {
       {bg.type === 'gradient' && <Slider label="Direction" value={bg.angle} min={0} max={360} step={1} show={degrees} onChange={(v) => up((p) => { p.bg.angle = v; }, 'bgr')} onDone={endEdit} />}
       {bg.type === 'image' && <button type="button" onClick={pick}>Choose another picture</button>}
     </Section>
-    <Section title="Low-res look"><LowRes project={project} /></Section>
+    <Section title="Low-res"><LowResLayer project={project} /></Section>
     <Section title="Floor shadow">
       <Toggle label="Show shadow" on={shadow.on} onChange={(v) => up((p) => { p.shadow.on = v; })} />
       {shadow.on && <>{([['opacity', 'Darkness', 0, 0.8], ['size', 'Shadow size', 0.3, 2], ['blur', 'Softness', 0, 1]] as const).map(([k, l, a, b]) => <Slider key={k} label={l} value={shadow[k]} min={a} max={b} onChange={(v) => up((p) => { p.shadow[k] = v; }, 'sh' + k)} onDone={endEdit} />)}</>}
@@ -174,38 +190,56 @@ function ScenePanel({ project }: { project: Project }) {
   </>;
 }
 
+const nameOfId = (p: Project, id?: string) => { for (const i of p.items) { if (i.id === id) return labelOf(i); const q = i.type === 'cat' && i.parts.find((o) => o.id === id); if (q) return SLOT_NAMES[q.slot]; } return undefined; };
+/** Everything on the canvas, front to back. The cat being edited opens up into its parts. */
+function Layers({ project, sel, height, onHeight }: { project: Project; sel: Sel | null; height: number; onHeight: (n: number) => void }) {
+  const [open, setOpen] = useState(true), active = activeCat(project, sel), loose = project.items.filter((i) => !(i.type === 'prop' && i.attach) && !(i.type === 'lowres' && i.one)).reverse(); let n = project.items.filter((i) => i.type === 'cat').length + 1;
+  return <>
+    {open && <Splitter label="Drag to resize the layer list" grow="up" size={height} min={90} max={700} onSize={onHeight} />}
+    <section className="section layers" aria-label="Layers" style={open ? { height } : undefined}><header><h3>Layers</h3><button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button></header>
+      {open && <ul className="stack">
+        {loose.map((i) => { const name = i.type === 'cat' ? `Cat ${--n}` : labelOf(i), fx = (id: string) => project.items.filter((h) => h.type === 'lowres' && h.one === id).reverse().map((h) => <Row key={h.id} nested name={labelOf(h)} sel={{ item: h.id }} o={h} />); return [
+          <Row key={i.id} name={name} sel={{ item: i.id }} o={i} />, ...fx(i.id), ...project.items.filter((h) => h.type === 'prop' && h.attach?.cat === i.id).flatMap((h) => [<Row key={h.id} nested name={labelOf(h)} sel={{ item: h.id }} o={h} />, ...fx(h.id)]),
+          ...(i.type === 'cat' && i === active ? [...i.parts].reverse().flatMap((q) => [<Row key={q.id} nested name={SLOT_NAMES[q.slot]} sel={{ item: i.id, part: q.id }} o={q} />, ...fx(q.id)]) : [])]; })}
+        <li className={sel ? '' : 'on'}><button type="button" className="name" onClick={() => set({ sel: null })}><Icon name="picture" /> Background and shadow</button></li>
+      </ul>}
+    </section>
+  </>;
+}
+let dragged: Sel | null = null; // the layer row being dragged
 function Row({ name, sel, o, nested }: { name: string; sel: Sel; o: Part | Item; nested?: boolean }) {
-  const now = useEditor((s) => s.sel), on = now?.item === sel.item && now?.part === sel.part;
+  const now = useEditor((s) => s.sel), on = now?.item === sel.item && now?.part === sel.part, p = useEditor((s) => s.project), layer = 'type' in o && o.type === 'lowres', id = sel.part ?? sel.item, low = !layer && isLow(p, id), holder = holderOf(p, sel);
+  const [over, setOver] = useState(false);
   return (
-    <li className={`${on ? 'on' : ''}${o.hidden ? ' dim' : ''}${nested ? ' nested' : ''}`}>
-      <button type="button" className="name" onClick={() => set({ sel })}>{name}</button>
-      {on && <><IconButton icon="up" label={`Bring ${name} forward`} onClick={() => arrange(sel, 1)} /><IconButton icon="down" label={`Send ${name} backward`} onClick={() => arrange(sel, -1)} /></>}
+    <li draggable onDragStart={(e) => { dragged = sel; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/layer', id); }} onDragEnd={() => { dragged = null; }} onDragOver={(e) => { if (dragged && canReorder(dragged, sel)) { e.preventDefault(); setOver(true); } }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); if (dragged) reorder(dragged, sel); }}
+      className={`${over ? 'over ' : ''}${on ? 'on' : ''}${o.hidden ? ' dim' : ''}${nested ? ' nested' : ''}${layer && !nested ? ' lowres' : ''}`}>
+      <button type="button" className="name" onClick={() => set({ sel })}>{layer && <Icon name={(o as LowRes).blur === undefined ? 'pixels' : 'blur'} />}{name}</button>
+      {on && !(layer && nested) && <><IconButton icon="up" label={`Bring ${name} forward`} onClick={() => arrange(sel, 1)} /><IconButton icon="down" label={`Send ${name} backward`} onClick={() => arrange(sel, -1)} /></>}
+      {!layer && !(holder && isLow(p, holder)) && <IconButton icon="pixels" label={low ? `Make ${name} sharp` : `Make ${name} low-res`} on={low} onClick={() => setLow(id, !low)} />}
       <IconButton icon={o.locked ? 'lock' : 'open'} label={`${o.locked ? 'Unlock' : 'Lock'} ${name}`} on={!!o.locked} onClick={() => flag(sel, 'locked')} />
       <IconButton icon={o.hidden ? 'shut' : 'eye'} label={`${o.hidden ? 'Show' : 'Hide'} ${name}`} on={!!o.hidden} onClick={() => flag(sel, 'hidden')} />
     </li>
   );
 }
 
-export function Inspector({ onImport, retouch, saveCat }: { onImport: (o: { pack?: string; head?: boolean }) => void; retouch: (t: RetouchTool) => void; saveCat?: ReactNode }) {
-  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), item = itemOf(project, sel), part = partOf(item, sel); useArt(); const [open, setOpen] = useState(true);
-  const loose = project.items.filter((i) => !(i.type === 'prop' && i.attach)).reverse(); let n = project.items.filter((i) => i.type === 'cat').length + 1;
+export function Inspector({ onImport, retouch, saveCat, layers, onLayers }: { layers: number; onLayers: (n: number) => void; onImport: (o: { pack?: string; head?: boolean }) => void; retouch: (t: RetouchTool) => void; saveCat?: ReactNode }) {
+  const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), item = itemOf(project, sel), part = partOf(item, sel); useArt();
   return (
     <aside className="inspector" aria-label="Settings for the selection">
-      {sel && item && <Actions sel={sel} retouch={retouch} />}
+      <div className="settings">
+      {sel && item && <Actions sel={sel} />}
       {item && <fieldset disabled={!!target(project, sel!)?.locked} className="plain">
         {item.type === 'cat' && !part && <CatPanel key={item.id} cat={item} sel={sel!} onImport={onImport} onSaveHint={saveCat} />}
         {item.type === 'cat' && part && <PartPanel key={part.id} cat={item} part={part} sel={sel!} onImport={onImport} />}
         {item.type === 'prop' && <PropPanel key={item.id} prop={item} sel={sel!} project={project} />}
         {item.type === 'text' && <TextPanel key={item.id} text={item} sel={sel!} />}
         {item.type === 'shape' && <ShapePanel key={item.id} shape={item} sel={sel!} />}
+        {item.type === 'lowres' && <Section title={`${labelOf(item)} layer`}><Look layer={item} project={project} /><Choice label="Applies to" value={item.one ? 'one' : 'all'} options={[['one', nameOfId(project, item.one) ?? 'One layer'], ['all', 'Everything under it']]} onChange={(v) => setReach(item.id, v === 'all')} />{!item.one && <p className="note">Drag it down the layer list, or drag something above it, to keep that part sharp.</p>}</Section>}
+        {item.type !== 'lowres' && <Effects sel={sel!} retouch={retouch} />}
       </fieldset>}
       {!item && <ScenePanel project={project} />}
-      <section className="section"><header><h3>In this scene</h3><button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button></header>
-        {open && <ul className="stack">
-          {loose.map((i) => { const name = i.type === 'cat' ? `Cat ${--n}` : labelOf(i); return [<Row key={i.id} name={name} sel={{ item: i.id }} o={i} />, ...project.items.filter((h) => h.type === 'prop' && h.attach?.cat === i.id).map((h) => <Row key={h.id} nested name={labelOf(h)} sel={{ item: h.id }} o={h} />)]; })}
-          <li className={sel ? '' : 'on'}><button type="button" className="name" onClick={() => set({ sel: null })}><Icon name="picture" /> Background, shadow and low-res look</button></li>
-        </ul>}
-      </section>
+      </div>
+      <Layers project={project} sel={sel} height={layers} onHeight={onLayers} />
     </aside>
   );
 }

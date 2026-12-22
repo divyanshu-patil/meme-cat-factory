@@ -10,13 +10,13 @@ import { labelOf } from './Inspector.tsx';
 function blocked(i: Item, id: MotionId): string | undefined {
   if (i.type !== 'cat') return motionSpec(id).cat ? 'Needs a cat with body parts' : undefined;
   if (id !== 'blink' && id !== 'meow') return undefined; const head = i.parts.find((q) => q.slot === 'head');
-  if (i.view === 'rear') return 'The face is turned away'; if (head?.paint?.[paintKey(i, 'head')]) return 'This face has been retouched, so its eyes and mouth are fixed';
+  if (i.view === 'rear') return 'The face is turned away'; if (head?.paint?.[paintKey(i, head)]) return 'This face has been retouched, so its eyes and mouth are fixed';
   return facesOf(i.char, i.view).has(id) ? undefined : `Import a “${id === 'blink' ? 'eyes closed' : 'mouth open'}” head to use this`;
 }
 
 export function MotionBar() {
   const project = useEditor((s) => s.project), sel = useEditor((s) => s.sel), playing = useEditor((s) => s.playing), time = useEditor((s) => s.time), track = useRef<HTMLDivElement>(null); useArt();
-  const { duration, loop } = project, picked = itemOf(project, sel), item = picked?.type === 'prop' && picked.attach ? project.items.find((i) => i.id === picked.attach!.cat) : picked, o = sel ? target(project, sel) : undefined, keys = o?.keys ?? [];
+  const { duration, loop } = project, picked = itemOf(project, sel), item = picked?.type === 'prop' && picked.attach ? project.items.find((i) => i.id === picked.attach!.cat) : picked?.type === 'lowres' ? undefined : picked, o = sel ? target(project, sel) : undefined, keys = o?.keys ?? [];
   const up = (f: (i: Item) => void, tag = '') => item && edit((p) => f(p.items.find((i) => i.id === item.id)!), tag && tag + item.id), motions: Motion[] = item?.motions ?? [];
   const seek = (e: React.PointerEvent) => { const r = track.current!.getBoundingClientRect(), t = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * duration, near = keys.find((k) => Math.abs(k.t - t) < (duration * 7) / r.width); set({ time: near ? near.t : t, playing: false }); };
   const here = keys.find((k) => Math.abs(k.t - time) < 0.04), who = picked && (partOf(picked, sel) ? SLOT_NAMES[partOf(picked, sel)!.slot] : labelOf(picked));
