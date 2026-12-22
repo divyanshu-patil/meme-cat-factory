@@ -1,6 +1,6 @@
 // The five original cats: coat, proportions, body-part sculptures and faces.
-import { type Colour, type Ctx, type Shape, type Vec, clamp, cone, ell, mix, mixc, noise, rng, smin, step } from './sdf.ts';
-const { hypot, min, max, abs, sin, cos, sqrt, PI } = Math;
+import { type Colour, type Ctx, type Shape, type Vec, clamp, cone, ell, hypot, mix, mixc, noise, rng, smin, step } from './sdf.ts';
+const { min, max, abs, sin, cos, sqrt, PI } = Math;
 
 export const SLOTS = ['head', 'torso', 'armL', 'armR', 'footL', 'footR', 'tail'] as const;
 /** Separate layers riding on the head of a photoreal cat. The sculpted cats have these built into the head. */
@@ -180,7 +180,7 @@ export function drawFace(ctx: Ctx, cat: CatSpec, view: View, face: Face, opt: Ey
   const at = (x: number, y: number) => {
     const Y = y + HEAD_Y; let z = 280; for (let i = 0; i < 70; i++) { const d = sdf(x, Y, z); if (d < 0.5) break; z -= max(d, 0.5); }
     const e = 6, n = [sdf(x + e, Y, z) - sdf(x - e, Y, z), sdf(x, Y + e, z) - sdf(x, Y - e, z), sdf(x, Y, z + e) - sdf(x, Y, z - e)];
-    return { x: x * cy + z * sy, y: Y, k: (-n[0] * sy + n[2] * cy) / hypot(...n) };
+    return { x: x * cy + z * sy, y: Y, k: (-n[0] * sy + n[2] * cy) / hypot(n[0], n[1], n[2]) };
   };
   const rgb = (c: Colour, m = 1, a = 1) => `rgba(${[c[0], c[1], c[2]].map((v) => clamp(v * m, 0, 255) | 0)},${a})`;
   const circle = (x: number, y: number, r: number) => { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); };

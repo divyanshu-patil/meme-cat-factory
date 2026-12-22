@@ -28,7 +28,8 @@ function pump() {
 }
 function baked(job: Job): Sprite | undefined {
   const key = JSON.stringify(job), s = recall(key); if (s) return s;
-  misses++; if (!sent.has(key)) { waiting.delete(key); waiting.set(key, job); pump(); } return undefined;
+  misses++; if (!sent.has(key)) { waiting.delete(key); waiting.set(key, job); }
+  const rough = job.kind === 'object' && job.res > SMALL ? baked({ ...job, res: SMALL }) : undefined; pump(); return rough; // big props take seconds, so a coarse one stands in; it still counts as missing, so exports wait
 }
 /** Draws until every picture it needs has loaded. */
 export async function settle(draw: () => void) {

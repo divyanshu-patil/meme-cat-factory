@@ -1,6 +1,8 @@
 // Distance-field sculpting: a shape is described once in 3D, then baked to a transparent sprite
 // from any angle. Axes: x right, y down, z toward the viewer. 1 unit = 1 canvas px at scale 1.
-const { hypot, min, max, abs, sin, cos, sqrt, floor, ceil } = Math;
+const { min, max, abs, sin, cos, sqrt, floor, ceil } = Math;
+/** Math.hypot guards against overflow and is several times slower; sculpting calls this millions of times. */
+export const hypot = (x: number, y: number, z = 0) => sqrt(x * x + y * y + z * z);
 
 export type Vec = [number, number, number];
 /** r, g, b, then hair length 0-1 (furry shapes) or opacity 0-1 (smooth shapes) */

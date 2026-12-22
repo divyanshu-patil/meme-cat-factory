@@ -1,7 +1,7 @@
 // Original props, hats and clothes. Wearables are sculpted on the cat's own body so they fit from every view.
 import { type CatSpec, type Slot, HEAD_Y, armSdf, partShape, skull, torsoSdf } from './cats.ts';
-import { type Colour, type Shape, type Vec, box, clamp, cone, cyl, ell, mix, mixc, noise, smax, smin, step } from './sdf.ts';
-const { abs, atan2, cos, floor, hypot, max, min, sin, sqrt } = Math;
+import { type Colour, type Shape, type Vec, box, clamp, cone, cyl, ell, hypot, mix, mixc, noise, smax, smin, step } from './sdf.ts';
+const { abs, atan2, cos, floor, max, min, round, sin, sqrt } = Math;
 
 /** part: just above the body part it sits on. neck: over the arms, under the chin. top: in front of the whole cat. */
 export type Layer = 'back' | 'part' | 'neck' | 'top';
@@ -190,9 +190,9 @@ export const PROPS: PropSpec[] = [
     col: (x, y, z) => (hypot(x - 194, y + 34) < 9 && z > 60 ? [90, 200, 255] : abs(x) > 160 ? [172, 180, 192] : y < -84 && z < -40 ? [238, 236, 230] : y > 14 && z > 30 ? shade(c, 0.5) : c) }) },
   { id: 'bench', name: 'Park bench', tags: 'seat outside garden wood furniture', group: 'scene', color: '#6f5140', shape: (c) => {
     const lean = -0.17, bc = cos(lean), bn = sin(lean), slats = (x: number, y: number, z: number) => {
-      const v = (y - 10) * bc - (z + 78) * bn, w = (y - 10) * bn + (z + 78) * bc; let d = 1e9; for (let i = 0; i < 4; i++) d = min(d, box(x, v, w, 0, -62 - i * 53, 8, 432, 21, 9, 5)); for (let i = 0; i < 4; i++) d = min(d, box(x, y, z, 0, 10, -44 + i * 47, 432, 9, 20, 5)); return d; };
-    const path = (X: number, y: number, z: number, ...p: [number, number][]) => { let d = 1e9; for (let i = 1; i < p.length; i++) d = min(d, cone(X * 0.8, y, z, 0, p[i - 1][0], p[i - 1][1], 0, p[i][0], p[i][1], 12)); return d; };
-    const iron = (x: number, y: number, z: number) => { const X = abs(x) - 418; return abs(X) > 60 ? abs(X) - 24 : min(path(X, y, z, [24, -84], [-120, -110], [-226, -130], [-240, -146]), path(X, y, z, [24, -84], [24, 116]), path(X, y, z, [24, 112], [100, 92], [170, 100], [232, 134]), path(X, y, z, [24, -84], [100, -66], [170, -84], [232, -128]), path(X, y, z, [150, 96], [96, 60], [82, 10], [96, -42], [150, -78]), path(X, y, z, [-104, -108], [-118, -40], [-116, 60], [-98, 108], [-66, 122], [-42, 104], [-48, 82]), path(X, y, z, [-70, 122], [-20, 104], [24, 114])); };
+      const v = (y - 10) * bc - (z + 78) * bn, w = (y - 10) * bn + (z + 78) * bc; const near = (n: number) => clamp(round(n), 0, 3); return min(box(x, v, w, 0, -62 - near((v + 62) / -53) * 53, 8, 432, 21, 9, 5), box(x, y, z, 0, 10, -44 + near((z + 44) / 47) * 47, 432, 9, 20, 5)); }; // only the closest slat can matter
+    const bars = [[24, -84, -120, -110, -226, -130, -240, -146], [24, -84, 24, 116], [24, 112, 100, 92, 170, 100, 232, 134], [24, -84, 100, -66, 170, -84, 232, -128], [150, 96, 96, 60, 82, 10, 96, -42, 150, -78], [-104, -108, -118, -40, -116, 60, -98, 108, -66, 122, -42, 104, -48, 82], [-70, 122, -20, 104, 24, 114]].flatMap((p) => p.slice(3).flatMap((_, i) => (i % 2 ? [] : [p.slice(i, i + 4)])));
+    const iron = (x: number, y: number, z: number) => { const X = abs(x) - 418; if (abs(X) > 60) return abs(X) - 24; let d = 1e9; for (const [ay, az, by, bz] of bars) { const vy = by - ay, vz = bz - az, h = clamp(((y - ay) * vy + (z - az) * vz) / (vy * vy + vz * vz)), p = y - ay - vy * h, q = z - az - vz * h; d = min(d, p * p + q * q); } return sqrt(d + X * X * 0.64) - 12; };
     return look(0.36, spun({ box: [-480, -375, 480, 306], zr: 620, gloss: 0.12, shine: 14, sdf: (x, y, z) => min(slats(x, y, z), iron(x, y, z)) * 0.92,
       col: (x, y, z) => { if (iron(x, y, z) < slats(x, y, z)) return shade([44, 58, 54], 0.85 + noise(x * 0.05, y * 0.05, z * 0.05) * 0.3); const n = noise(x * 0.008, y * 0.16 + floor(y / 53) * 7, z * 0.12 + floor(z / 47) * 5); return shade(c, 0.72 + n * 0.6); } }, 0.52)); } },
   { id: 'pigeon', name: 'Pigeon', tags: 'bird dove park street', group: 'scene', color: '#9da1ae', yaw: 0.35, shape: pigeon },
