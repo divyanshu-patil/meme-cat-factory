@@ -6,7 +6,7 @@ import type { Ctx } from './art/sdf.ts';
 import type { Job } from './art/jobs.ts';
 import { UP, baseOf, isReal, realPart } from './art/real.ts';
 import { crunch, soften } from './pixels.ts';
-import { type Fit, artChanged, facesOf, findPart, known, lib, picture, picturesLoading, tight, viewsOf } from './library.ts';
+import { type Fit, artChanged, facesOf, findPart, known, picture, picturesLoading, tight, viewsOf } from './library.ts';
 import { type Caption, type Cat, type Edges, type Figure, type Frame, GROUND, type Item, type LowRes, type Mat, type Moment, type Part, type Project, type Prop, around, at, frameAt, inv, isLimb, joint, mat, mul, facing, now, rest, restOrder, restRot, turned, tween } from './scene.ts';
 const { PI, abs, cos, max, min, round, sin } = Math;
 
@@ -260,7 +260,7 @@ export function drawBackdrop(c: Ctx, p: Project) {
   const { bg, w, h } = p; if (bg.type === 'none') return;
   if (bg.type === 'gradient') { const a = (bg.angle * PI) / 180, dx = (Math.cos(a) * w) / 2, dy = (Math.sin(a) * h) / 2, g = c.createLinearGradient(w / 2 - dx, h / 2 - dy, w / 2 + dx, h / 2 + dy); g.addColorStop(0, bg.a); g.addColorStop(1, bg.b); c.fillStyle = g; } else c.fillStyle = bg.a;
   c.fillRect(0, 0, w, h);
-  if (bg.type === 'image' && bg.image) { const i = picture(bg.image); if (i) { const k = max(w / i.width, h / i.height); c.drawImage(i, (w - i.width * k) / 2, (h - i.height * k) / 2, i.width * k, i.height * k); } else if (lib.assets.has(bg.image)) misses++; }
+  if (bg.type === 'image' && bg.image) { const i = picture(bg.image); if (i) { const k = max(w / i.width, h / i.height); c.drawImage(i, (w - i.width * k) / 2, (h - i.height * k) / 2, i.width * k, i.height * k); } else if (known(bg.image)) misses++; }
 }
 function shadow(c: Ctx, p: Project, i: Item, mo: Moment) {
   const o = mo.still ? i : tween(i, mo.t, p.duration, p.loop), f = frameAt(mo.still ? [] : i.motions, mo.t, p.duration); let ground: number, rx: number;
@@ -273,7 +273,7 @@ function shadow(c: Ctx, p: Project, i: Item, mo: Moment) {
 /** Paints the finished composition in project units; scale the context first for other sizes. */
 export function drawProject(c: Ctx, p: Project, mo: Moment, backdrop = true) {
   [p, mo] = now(p, mo); if (backdrop) drawBackdrop(c, p);
-  if (p.shadow.on) for (const i of p.items) if (!i.hidden && (i.type === 'cat' || (i.type === 'prop' && i.grounded && !i.attach))) shadow(c, p, i, mo);
+  if (p.shadow.on) for (const i of p.items) if (!i.hidden && (i.type === 'cat' ? i.grounded !== false : i.type === 'prop' && i.grounded && !i.attach)) shadow(c, p, i, mo);
   // layers with their own blur or low-res go through it first, then a whole cat's effects apply to the cat as one picture
   const looks = new Map<string, LowRes[]>(); for (const i of p.items) if (i.type === 'lowres' && i.one && !i.hidden) looks.set(i.one, [...(looks.get(i.one) ?? []), i]);
   const faint = new Map(p.items.filter((i) => i.type !== 'shape' && (i.opacity ?? 1) < 1).map((i) => [i.id, i.opacity!])); // shapes fade themselves

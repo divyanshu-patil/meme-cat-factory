@@ -80,10 +80,13 @@ export async function decode(blob: Blob): Promise<Picture> {
   c.getContext('2d', { willReadFrequently: true })!.drawImage(b, 0, 0, c.width, c.height); b.close(); return c;
 }
 /** The photoreal cats' parts, one file each, fetched when first drawn. */
-const FILES = import.meta.glob<string>('./assets/cats/*/*/*.png', { eager: true, query: '?url', import: 'default' }), fileOf = (id: string) => FILES[`./assets/${id}.png`];
+/** Ready-made backgrounds, drawn by scripts/explosion.ts. */
+export const SCENES = [{ id: 'scenes/explosion', name: 'Explosion' }];
+const FILES = import.meta.glob<string>(['./assets/cats/*/*/*.png', './assets/scenes/*.png'], { eager: true, query: '?url', import: 'default' }), fileOf = (id: string) => FILES[`./assets/${id}.png`];
 export const known = (id: string) => lib.assets.has(id) || !!fileOf(id);
 async function builtIn(id: string): Promise<Picture> {
-  const b = await createImageBitmap(await (await fetch(fileOf(id))).blob()), { a, W, H } = upright(cutOfArt(id)!), c = new OffscreenCanvas(W, H), x = c.getContext('2d', { willReadFrequently: true })!;
+  const file = await (await fetch(fileOf(id))).blob(), cut = cutOfArt(id); if (!cut) return decode(file); // a background, not a part of a cat
+  const b = await createImageBitmap(file), { a, W, H } = upright(cut), c = new OffscreenCanvas(W, H), x = c.getContext('2d', { willReadFrequently: true })!;
   x.imageSmoothingQuality = 'high'; x.translate(W / 2, H / 2); x.rotate(a); x.scale(UP, UP); x.drawImage(b, -b.width / 2, -b.height / 2); b.close(); return c;
 }
 export function picture(id: string): Picture | undefined {

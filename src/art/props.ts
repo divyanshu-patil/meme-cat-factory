@@ -67,6 +67,25 @@ const knitTop = (cat: CatSpec, slot: Slot, paint: (x: number, y: number, z: numb
     col: (x, y, z) => len(abs(y - 120) < 17 || abs(y + 88) < 18 ? shade(paint(x, 0, z), 0.86 * rib(x, z, 46)) : shade(paint(x, y, z), wool(x, y, z)), 0.8) });
 };
 
+/** A town pigeon in profile, facing right. */
+const pigeon = (c: Colour): Shape => {
+  const a = 0.5, C = cos(a), N = sin(a), along = (x: number, y: number) => x * C - y * N, across = (x: number, y: number) => x * N + y * C; // the body's own axis, chest up
+  const wing = (u: number, v: number, z: number) => ell(u, v, abs(z), -22, -2, 40, 98, 40, 24), neck = (x: number, y: number, z: number) => cone(x, y, z, 52, -34, 0, 78, -112, 0, 47, 25);
+  const leg = (x: number, y: number, z: number) => { const Z = abs(z) - 21; return min(cone(x, y, Z, 4, 48, 0, 10, 122, 0, 9, 6), cone(x, y, Z, 10, 124, 0, 46, 129, 4, 6, 4), cone(x, y, Z, 10, 124, 0, 36, 130, 19, 6, 4), cone(x, y, Z, 10, 124, 0, -16, 129, 0, 6, 4)); };
+  const beak = (x: number, y: number, z: number) => cone(x, y, z, 102, -124, 0, 131, -113, 0, 9, 3), eye = (x: number, y: number, z: number) => hypot(x - 93, y + 134, abs(z) - 19) - 7;
+  return { box: [-215, -175, 150, 145], zr: 190, fur: 7, dense: 0.24, flow: (x, y) => (x > 40 && y < -30 ? [-20, 90, 0] : [-100, 55, 0]), sdf: (x, y, z) => {
+    const u = along(x, y), v = across(x, y); let d = smin(ell(u, v, z, 0, 0, 0, 104, 63, 58), neck(x, y, z), 34); d = smin(d, ell(x, y, z, 86, -129, 0, 29, 26, 25), 12); d = smin(d, ell(u, v, z, -138, 0, 0, 74, 13, 31), 26);
+    return min(smin(d, wing(u, v, z), 5), leg(x, y, z), beak(x, y, z), eye(x, y, z)) * 0.9;
+  }, col: (x, y, z, _nx, ny) => {
+    if (eye(x, y, z) < 1) return hypot(x - 94, y + 134) < 3.6 ? [18, 16, 20, 0] : [224, 112, 38, 0]; if (leg(x, y, z) < 1.5) return [206, 92, 98, 0]; if (beak(x, y, z) < 1) return x < 112 ? [226, 224, 226, 0] : [62, 60, 68, 0];
+    const u = along(x, y), v = across(x, y), n = 0.92 + noise(x * 0.06, y * 0.06, z * 0.06) * 0.16;
+    if (wing(u, v, z) < 3) return len(u < -104 ? shade(c, 0.42) : (abs(u + 40 + v * 0.35) < 8 && v > -20) || (abs(u + 74 + v * 0.35) < 9 && v > -16) ? [52, 52, 62] : shade(c, 1.14 * n), 0.5);
+    if (u < -150) return len(shade(c, 0.4), 0.6); if (y < -106) return len(shade([104, 114, 132], n), 0.3); if (neck(x, y, z) < 6) return len(mixc([66, 124, 104], [134, 84, 140], clamp(0.5 + 0.5 * sin(y * 0.07 + ny * 2.4 + z * 0.02) + step(-70, -30, y) * 0.6)), 0.4); // the sheen turns from green to purple
+    return len(shade(mixc(c, [128, 106, 134], step(30, 90, u) * 0.6), n), 0.7);
+  } };
+};
+const spun = (s: Shape, a: number): Shape => { const c = cos(a), n = sin(a); return { ...s, sdf: (x, y, z) => s.sdf(x * c - z * n, y, x * n + z * c), col: (x, y, z, nx, ny, nz) => s.col(x * c - z * n, y, x * n + z * c, nx * c - nz * n, ny, nx * n + nz * c) }; };
+
 export const PROPS: PropSpec[] = [
   // ---- head
   { id: 'glasses', name: 'Round glasses', tags: 'specs nerd reading', group: 'wear', on: 'head', color: '#2f2a35', covers: ['head'], fit: specs([235, 245, 255, 0.16]) },
@@ -169,6 +188,19 @@ export const PROPS: PropSpec[] = [
   { id: 'printer', name: 'Printer', tags: 'office work paper machine', group: 'scene', color: '#5d6470', shape: (c) => look(0.3, {
     box: [-250, -230, 250, 190], zr: 260, gloss: 0.35, shine: 24, sdf: (x, y, z) => min(smax(box(x, y, z, 0, 0, -10, 178, 82, 110, 24), -box(x, y, z, 0, 40, 96, 138, 24, 60, 8), 6), box(abs(x), y, z, 194, 4, -10, 34, 92, 116, 22), box(x, y + (z + 70) * -0.35, z, 0, -120, -70, 118, 96, 4, 3), box(x, y, z, 0, 66, 96, 126, 7, 76, 5)),
     col: (x, y, z) => (hypot(x - 194, y + 34) < 9 && z > 60 ? [90, 200, 255] : abs(x) > 160 ? [172, 180, 192] : y < -84 && z < -40 ? [238, 236, 230] : y > 14 && z > 30 ? shade(c, 0.5) : c) }) },
+  { id: 'bench', name: 'Park bench', tags: 'seat outside garden wood furniture', group: 'scene', color: '#6f5140', shape: (c) => {
+    const lean = -0.17, bc = cos(lean), bn = sin(lean), slats = (x: number, y: number, z: number) => {
+      const v = (y - 10) * bc - (z + 78) * bn, w = (y - 10) * bn + (z + 78) * bc; let d = 1e9; for (let i = 0; i < 4; i++) d = min(d, box(x, v, w, 0, -62 - i * 53, 8, 432, 21, 9, 5)); for (let i = 0; i < 4; i++) d = min(d, box(x, y, z, 0, 10, -44 + i * 47, 432, 9, 20, 5)); return d; };
+    const path = (X: number, y: number, z: number, ...p: [number, number][]) => { let d = 1e9; for (let i = 1; i < p.length; i++) d = min(d, cone(X * 0.8, y, z, 0, p[i - 1][0], p[i - 1][1], 0, p[i][0], p[i][1], 12)); return d; };
+    const iron = (x: number, y: number, z: number) => { const X = abs(x) - 418; return abs(X) > 60 ? abs(X) - 24 : min(path(X, y, z, [24, -84], [-120, -110], [-226, -130], [-240, -146]), path(X, y, z, [24, -84], [24, 116]), path(X, y, z, [24, 112], [100, 92], [170, 100], [232, 134]), path(X, y, z, [24, -84], [100, -66], [170, -84], [232, -128]), path(X, y, z, [150, 96], [96, 60], [82, 10], [96, -42], [150, -78]), path(X, y, z, [-104, -108], [-118, -40], [-116, 60], [-98, 108], [-66, 122], [-42, 104], [-48, 82]), path(X, y, z, [-70, 122], [-20, 104], [24, 114])); };
+    return look(0.36, spun({ box: [-480, -375, 480, 306], zr: 620, gloss: 0.12, shine: 14, sdf: (x, y, z) => min(slats(x, y, z), iron(x, y, z)) * 0.92,
+      col: (x, y, z) => { if (iron(x, y, z) < slats(x, y, z)) return shade([44, 58, 54], 0.85 + noise(x * 0.05, y * 0.05, z * 0.05) * 0.3); const n = noise(x * 0.008, y * 0.16 + floor(y / 53) * 7, z * 0.12 + floor(z / 47) * 5); return shade(c, 0.72 + n * 0.6); } }, 0.52)); } },
+  { id: 'pigeon', name: 'Pigeon', tags: 'bird dove park street', group: 'scene', color: '#9da1ae', yaw: 0.35, shape: pigeon },
+  { id: 'pigeon2', name: 'Pigeon, turned', tags: 'bird dove park street', group: 'scene', color: '#8d91a0', shape: (c) => spun(pigeon(c), -0.75) },
+  { id: 'hand', name: 'Hand', tags: 'fist palm fingers poke point', group: 'scene', color: '#f6b91f', shape: (c) => ({
+    box: [-125, -95, 125, 165], zr: 110, gloss: 0.18, shine: 12, sdf: (x, y, z) => { let d = smin(box(x, y, z, 0, 72, 0, 88, 62, 36, 34), ell(x, y, z, 4, 112, 0, 66, 46, 34), 20); [-64, -24, 16].forEach((X, i) => { d = smin(d, min(cone(x, y, z, X, 50, 4, X, -34 - i * 8, 6, 22), cone(x, y, z, X, -34 - i * 8, 6, X, -4 - i * 6, 30, 21)), 5); }); return smin(d, cone(x, y, z, 74, 78, 26, -34, 52, 48, 24, 19), 6); }, col: () => c }) },
+  { id: 'finger', name: 'Finger', tags: 'hand poke point boop', group: 'scene', color: '#f6b91f', shape: (c) => ({
+    box: [-40, -215, 40, 60], zr: 60, gloss: 0.18, shine: 12, sdf: (x, y, z) => smin(cone(x, y, z, 0, 28, 0, 0, -84, 0, 25, 23), cone(x, y, z, 0, -88, 0, 0, -176, 0, 23, 21), 4), col: () => c }) },
   { id: 'desk', name: 'Desk', tags: 'table office work furniture', group: 'scene', color: '#c98f5a', shape: (c) => look(0.2, {
     box: [-520, -60, 520, 270], zr: 200, gloss: 0.12, shine: 12, sdf: (x, y, z) => min(box(x, y, z, 0, 0, 0, 500, 16, 110, 6), box(x, y, z, 0, 125, 10, 470, 112, 80, 5)),
     col: (x, y, z) => { const n = noise(x * 0.006, y * 0.09, z * 0.09), l = shade(c, 0.86 + 0.24 * n); if (y < 17) return shade(l, 1.08); const X = abs(abs(x) - 235); return abs(max(X - 205, abs(y - 122) - 74)) < 3 ? shade(l, 0.7) : hypot(X, (y - 70) * 1.6) < 17 ? [240, 214, 150] : l; } }) },

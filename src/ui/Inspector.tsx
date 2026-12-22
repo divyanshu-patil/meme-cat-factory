@@ -4,7 +4,7 @@ import { earsOf, specOf } from '../art/features.ts';
 import { propById } from '../art/props.ts';
 import { isReal } from '../art/real.ts';
 import { activeCat, addFx, align, alter, arrange, canReorder, catIn, distribute, duplicate, edit, endEdit, flag, flip, get, group, guard, holderOf, isLow, itemOf, lowLayer, move, partOf, remove, reorder, set, setLow, setReach, shown, target, toggle, turn, ungroup, useArt, useEditor, useSeen } from '../editor.ts';
-import { addAsset, addFile, facesOf, lib, removeAsset, viewsOf } from '../library.ts';
+import { SCENES, addAsset, addFile, facesOf, lib, removeAsset, viewsOf } from '../library.ts';
 import { type Sel, paintKey, propPaintKey } from '../render.ts';
 import { type Caption, type Cat, type Item, type LowRes, type Part, type Project, type Figure, type Prop, type Side, BODY, CRUNCHES, EYES, FACE_NAMES, SLOT_NAMES, TEXT_STYLES, VIEW_NAMES, facing, isLimb, xf } from '../scene.ts';
 import { Choice, Color, Icon, IconButton, type IconName, Section, Slider, Splitter, Toggle, degrees, pickFiles, pixels } from './bits.tsx';
@@ -71,6 +71,7 @@ function CatPanel({ cat, sel, onImport, onSaveHint }: { cat: Cat; sel: Sel; onIm
     <Section title="Body" side={<button type="button" className="link" onClick={() => up('body', (c) => { c.body = { ...BODY }; })}>Reset</button>}>
       <Place sel={sel} scale={[0.2, 2.5]} />
       {body('head', 'Head size', 0.4, 2)}{body('bellyW', 'Belly width', 0.6, 2.2)}{body('bellyH', 'Belly height', 0.6, 1.7)}{body('paws', 'Paw size', 0.5, 2.2)}{body('tail', 'Tail size', 0.3, 2)}
+      <Toggle label="Floor shadow" on={cat.grounded !== false} onChange={(v) => up('gr', (c) => { c.grounded = v; })} />
       <TailCurve cat={cat} />
       <button type="button" onClick={() => edit((p) => { const c = catIn(p, cat.id); for (const q of c.parts) if (!q.locked) Object.assign(q, { x: 0, y: 0, rot: 0, sx: 1, sy: 1, bend: 0, flip: false }); c.lean = xf(); delete c.pose; })}>Reset pose</button>
     </Section>
@@ -209,6 +210,7 @@ function ScenePanel({ project }: { project: Project }) {
         <div className="row"><Color label={bg.type === 'gradient' ? 'From' : 'Custom'} value={bg.a} onChange={(v) => up((p) => { p.bg.a = v; }, 'bga')} />{bg.type === 'gradient' && <Color label="To" value={bg.b} onChange={(v) => up((p) => { p.bg.b = v; }, 'bgb')} />}</div></>}
       {bg.type === 'gradient' && <Slider label="Direction" value={bg.angle} min={0} max={360} step={1} show={degrees} onChange={(v) => up((p) => { p.bg.angle = v; }, 'bgr')} onDone={endEdit} />}
       {bg.type === 'image' && <button type="button" onClick={pick}>Choose another picture</button>}
+      <div className="presets">{SCENES.map((s) => <button key={s.id} type="button" aria-pressed={bg.type === 'image' && bg.image === s.id} onClick={() => up((p) => { p.bg.type = 'image'; p.bg.image = s.id; })}>{s.name}</button>)}</div>
     </Section>
     <Section title="Low-res"><LowResLayer project={project} /></Section>
     <Section title="Floor shadow">
