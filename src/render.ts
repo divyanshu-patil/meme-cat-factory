@@ -156,8 +156,10 @@ function catNodes(p: Project, cat: Cat, { t, res, still }: Moment): { nodes: Nod
     }
   };
   const later = (layer: 'neck' | 'top') => { for (const w of worn) if (w.layer === layer) { const info = mats.get(w.attach!.part); if (info) nodes.push(propNode(w, info.m, propById[w.asset]?.fit ? propById[w.asset].on : undefined, info)); } };
+  // a waving paw belongs in front of the face
+  const order = !still && cat.motions.some((o) => o.id === 'wave') ? [...cat.parts.filter((q) => q.slot !== 'armR'), ...cat.parts.filter((q) => q.slot === 'armR')] : cat.parts;
   let neck = false;
-  for (const q of cat.parts) {
+  for (const q of order) {
     const info = mats.get(q.id)!; if (q.slot === 'head' && !neck) { later('neck'); neck = true; }
     pieces(q, 'back');
     const s = info.sprite; if (s) nodes.push({ item: cat, part: q, slot: q.slot, m: info.m, sprite: s, box: s.box, draw: (c) => { c.save(); c.transform(...info.m); put(c, s, info.bend, info.dir); if (q.slot === 'head' && frame.tears !== null && cat.view !== 'rear') tears(c, s.eyes ?? [-1, 1].map((e) => ({ x: (s.box[0] + s.box[2]) / 2 + e * (s.box[2] - s.box[0]) * 0.2, y: s.box[1] + (s.box[3] - s.box[1]) * 0.6, rx: 40, ry: 40 })), frame.tears); c.restore(); } });

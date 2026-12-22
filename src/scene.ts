@@ -67,20 +67,20 @@ export interface Pose { id: string; name: string; parts: Partial<Record<Slot, Po
 const arms = (l: number, r: number, l2: PosePart = {}, r2: PosePart = l2): Pose['parts'] => ({ armL: { rot: l, ...l2 }, armR: { rot: -r, ...r2, x: r2.x ? -r2.x : 0, bend: r2.bend ? -r2.bend : 0 } });
 export const POSES: Pose[] = [
   { id: 'staring', name: 'Staring', face: 'blank', parts: { head: { y: 6 } } },
-  { id: 'sitting', name: 'Sitting', parts: { ...arms(-14, -14, { x: 10 }), footL: { x: -42, y: -6, rot: 12 }, footR: { x: 42, y: -6, rot: -12 }, head: { y: 8 }, torso: { sy: 0.97, sx: 1.03 } } },
-  { id: 'waving', name: 'Waving', parts: { ...arms(4, 146, {}, { sy: 1.1 }), head: { rot: -5 } } },
+  { id: 'sitting', name: 'Sitting', parts: { ...arms(-14, -14, { x: 10 }), footL: { x: -42, rot: 12 }, footR: { x: 42, rot: -12 }, head: { y: 8 }, torso: { sx: 1.03 } } },
+  { id: 'waving', name: 'Waving', front: ['armR'], parts: { ...arms(4, 122, {}, { sy: 1.18, x: -14 }), head: { rot: -5 } } },
   { id: 'pointing', name: 'Pointing', parts: { ...arms(-20, 92, {}, { sy: 1.22 }), head: { rot: 5, x: 6 } } },
   { id: 'shrugging', name: 'Shrugging', parts: { ...arms(50, 50, { bend: 78, y: -10, sy: 1.12 }), head: { rot: 9, y: 12 } } },
-  { id: 'covering', name: 'Covering face', front: ['armL', 'armR'], parts: { ...arms(188, 188, { sy: 1.42, sx: 1.12, y: -8 }), head: { y: 8 } } },
+  { id: 'covering', name: 'Covering face', front: ['armL', 'armR'], parts: { ...arms(174, 174, { sy: 1.52, sx: 1.3, y: -12 }), head: { y: 8 } } },
   { id: 'holding', name: 'Holding', parts: { ...arms(-52, -52, { sy: 1.02, y: 6 }), head: { y: 5 } } },
   { id: 'eating', name: 'Eating', front: ['armL', 'armR'], parts: { ...arms(-134, -134, { sy: 1.02, y: 4 }), head: { y: 8 } } },
   { id: 'thinking', name: 'Thinking', front: ['armR'], parts: { ...arms(-58, -140, { y: 10 }, { sy: 0.92, y: 4 }), head: { rot: 8, y: 4 } } },
-  { id: 'cheering', name: 'Cheering', parts: { ...arms(152, 152, { sy: 1.2 }), head: { y: -8 }, footL: { x: -8, rot: 8 }, footR: { x: 8, rot: -8 } } },
+  { id: 'cheering', name: 'Cheering', front: ['armL', 'armR'], parts: { ...arms(128, 128, { sy: 1.22, x: -14 }), head: { y: -8 }, footL: { x: -8, rot: 8 }, footR: { x: 8, rot: -8 } } },
   { id: 'hugging', name: 'Hugging', front: ['armR'], parts: { armL: { rot: -88, sy: 1.35, x: 24 }, armR: { rot: -82, sy: 1.3 }, torso: { rot: 6 }, head: { rot: 7, x: 14, y: 6 } } },
   { id: 'dancing', name: 'Dancing', parts: { ...arms(142, 34, { sy: 1.1 }), torso: { rot: 7 }, head: { rot: -15, x: -8 }, footR: { y: -34, x: 22, rot: -20 }, tail: { rot: 12 } } },
   { id: 'running', name: 'Running', parts: { armL: { rot: 62, sy: 1.1 }, armR: { rot: -58, sy: 1.1 }, footL: { rot: 26, x: -46, y: -20 }, footR: { rot: -22, x: 46, y: -10 }, torso: { rot: 10, y: -14 }, head: { rot: -6, y: 6 }, tail: { rot: -14 } } },
-  { id: 'lying', name: 'Lying down', front: ['armL', 'armR'], parts: { torso: { y: 118, sy: 0.62, sx: 1.2 }, head: { y: 78 }, ...arms(68, 68, { y: 76, sy: 1.12, x: 14 }), footL: { x: -118, y: 62, rot: 24 }, footR: { x: 118, y: 62, rot: -24 }, tail: { y: 20, rot: 14 } } },
-  { id: 'sleeping', name: 'Sleeping', face: 'asleep', parts: { torso: { y: 112, sy: 0.64, sx: 1.22 }, head: { y: 112, x: -52, rot: -13 }, ...arms(-30, -58, { y: 90, x: 0 }), footL: { x: -60, y: 60, rot: 10 }, footR: { x: 122, y: 58, rot: -20 }, tail: { y: 10, rot: 24, bend: 40 } } },
+  { id: 'lying', name: 'Lying down', front: ['armL', 'armR'], parts: { torso: { y: 118, sy: 0.62, sx: 1.2 }, head: { y: 62 }, ...arms(64, 64, { y: 74, sy: 1.12, x: 20 }), footL: { x: -84, y: -26, rot: 16 }, footR: { x: 84, y: -26, rot: -16 }, tail: { y: 20, rot: 14 } } },
+  { id: 'sleeping', name: 'Sleeping', face: 'asleep', parts: { torso: { y: 112, sy: 0.64, sx: 1.22 }, head: { y: 112, x: -52, rot: -13 }, ...arms(-30, -58, { y: 76 }), footL: { x: -70, y: -24, rot: 10 }, footR: { x: 84, y: -24, rot: -14 }, tail: { y: 10, rot: 24, bend: 40 } } },
 ];
 export function applyPose(cat: Cat, pose: Pose, props: Prop[] = []) {
   const before = new Map(cat.parts.map((p) => [p.id, p.rot]));
@@ -111,7 +111,7 @@ export const MOTIONS = {
   nod: { name: 'Nod', rate: 1.2, run: (p, a, f) => { const w = 0.5 - 0.5 * cos(p * 2 * PI); f.parts.head.y += w * 22 * a; f.parts.head.sy *= 1 - w * 0.05 * a; } },
   shake: { name: 'Head shake', rate: 1.7, run: (p, a, f) => { f.parts.head.x += wave(p) * 17 * a; f.parts.head.rot += wave(p) * 3.5 * a; } },
   jiggle: { name: 'Belly jiggle', rate: 2.2, run: (p, a, f) => { const w = wave(p); f.parts.torso.sx *= 1 + w * 0.055 * a; f.parts.torso.sy *= 1 - w * 0.045 * a; f.parts.head.y += wave(p - 0.15) * 5 * a; } },
-  wave: { name: 'Paw wave', rate: 1.5, cat: true, run: (p, a, f, { rot }) => { f.parts.armR.rot += -148 - rot('armR') + wave(p) * 20 * a; f.parts.armR.bend += wave(p - 0.12) * 22 * a; } },
+  wave: { name: 'Paw wave', rate: 1.5, cat: true, run: (p, a, f, { rot }) => { f.parts.armR.rot += -124 - rot('armR') + wave(p) * 20 * a; f.parts.armR.bend += wave(p - 0.12) * 22 * a; } },
   wag: { name: 'Tail wag', rate: 1.1, cat: true, run: (p, a, f) => { f.parts.tail.rot += wave(p) * 13 * a; f.parts.tail.bend += wave(p - 0.16) * 42 * a; } },
   cry: { name: 'Crying', rate: 1, cat: true, run: (p, a, f) => { f.tears = p; f.parts.head.y += wave(p * 4) * 2.6 * a; f.parts.head.rot += wave(p) * 2 * a; f.parts.torso.sy *= 1 + wave(p * 4) * 0.008 * a; } },
   jump: { name: 'Excited jump', rate: 1.1, run: (p, a, f) => {
@@ -176,6 +176,8 @@ export function makeProp(asset: string, cat?: Cat, o: Partial<Prop> = {}): Prop 
   if (cat && part && s) { p.attach = { cat: cat.id, part: part.id }; const [x, y] = s.at ?? [0, 0]; Object.assign(p, xf({ x, y, rot: s.group === 'hold' && isLimb(part.slot) ? -part.rot - rest(part.slot, cat.view).rot : 0 })); }
   return Object.assign(p, o);
 }
+/** The same prop, loose on the canvas at a chosen spot. */
+export const propAt = (asset: string, { x, y }: { x: number; y: number }): Prop => makeProp(asset, undefined, { x, y });
 export const makeText = (text: string, o: Partial<Caption> = {}): Caption => ({ type: 'text', id: uid(), text, font: 'Impact', size: 96, align: 'center', color: '#ffffff', outline: 10, outlineColor: '#1c1722', ...xf({ x: 540, y: 110 }), ...o });
 export function makeProject(name: string, items: Item[], o: Partial<Project> = {}): Project {
   return { id: uid(), name, w: 1080, h: 1080, bg: { type: 'color', a: '#ffffff', b: '#cfe3ff', angle: 90 }, shadow: { on: true, opacity: 0.28, size: 1, blur: 0.7 }, items, animated: false, duration: 3, loop: true, updated: Date.now(), ...o };
@@ -188,7 +190,7 @@ export const TEMPLATES: Template[] = [
   { id: 'chonk', name: 'Very large belly', make: () => makeProject('Large belly', [makeCat('pebble', { pose: 'sitting', face: 'bored', body: { bellyW: 1.55, bellyH: 1.16, head: 0.84 }, y: 700, motions: ['jiggle', 'blink'] })]) },
   { id: 'snack', name: 'Holding food', make: () => { const c = makeCat('biscuit', { pose: 'eating', face: 'happy', motions: ['breathe', 'nod'] }); return makeProject('Snack time', withProps(c, 'pizza')); } },
   { id: 'work', name: 'Glasses and laptop', make: () => { const c = makeCat('tofu', { pose: 'holding', face: 'bored', motions: ['breathe', 'blink'] }); return makeProject('Working cat', withProps(c, 'glasses', 'laptop')); } },
-  { id: 'hug', name: 'Two cats hugging', make: () => makeProject('Cat hug', [makeCat('inky', { pose: 'hugging', face: 'happy', sx: 0.72, x: 760, y: 690, flip: true, motions: ['breathe', 'wag'] }), makeCat('mochi', { pose: 'hugging', face: 'happy', sx: 0.72, x: 345, y: 690, motions: ['breathe', 'wag'] })]) },
+  { id: 'hug', name: 'Two cats hugging', make: () => makeProject('Cat hug', [makeCat('inky', { pose: 'hugging', face: 'happy', sx: 0.78, x: 730, y: 690, flip: true, motions: ['breathe', 'wag'] }), makeCat('mochi', { pose: 'hugging', face: 'happy', sx: 0.78, x: 350, y: 690, motions: ['breathe', 'wag'] })]) },
   { id: 'shock', name: 'Shocked', make: () => makeProject('Shocked cat', [makeCat('inky', { pose: 'cheering', face: 'shocked', eyes: { size: 1.12 }, motions: ['shake'] })]) },
   { id: 'sleepy', name: 'Sleepy', make: () => { const c = makeCat('pebble', { pose: 'sleeping', y: 600, motions: ['breathe'] }); return makeProject('Sleepy cat', [makeProp('cushion', undefined, { x: 560, y: 905, sx: 1.12, sy: 1.12 }), c]); } },
   { id: 'wave', name: 'Waving', make: () => makeProject('Waving cat', [makeCat('biscuit', { pose: 'waving', face: 'happy', motions: ['wave', 'breathe', 'wag'] })]) },
